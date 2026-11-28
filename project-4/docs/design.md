@@ -19,7 +19,8 @@ Features, in Kyle's words where given:
    each play".
 2. **Radar widget**: "little radar image with dots on it".
 3. **Eyes** that follow you.
-4. **Meeting state as the UI's background colour**, replacing the RGB LED.
+4. **Meeting state as the UI's background colour**. The RGB LED stays on the
+   board too (Kyle, 2026-11-28) and shows the same state colour.
 5. **Touch controls replace the volume knob**. Eyes and meeting mode can be
    switched on and off; the tone is picked on a Settings (gear) page.
 6. **Desk timer**: "time how long i spend there like with a trip meter". No nudges.
@@ -44,17 +45,18 @@ saw them last?" Yes: §4.3.
 | Touch address | FT6336U is usually 0x38, but a buyer reports the library address was wrong for this module: **scan the bus** before trusting it | Hosyond reviews |
 | Radar signals | 5 V, GND, TX, RX; UART 256000 baud 8N1, **3.3 V logic** (safe for the Pico directly) | [Hi-Link manual](https://manuals.plus/hi-link/hlk-ld2450-motion-target-detection-and-tracking-module-manual), [ShillehTek](https://shillehtek.com/blogs/shillehtek-product-manuals/hlk-ld2450-24ghz-mmwave-radar-human-body-tracking-sensor-module-manual) |
 | Radar pin order | **Differs between sellers** (5V GND TX RX vs VCC RX TX GND). Read the silkscreen on the board | ElectroPeak vs Hi-Link |
-| Radar cable | JMT lists a 1.5 mm 4-pin cable. Ends unknown until it arrives | JMT/Newegg listings |
+| Radar connectors | Two, either works, never both: a 1.5 mm 4-pin socket (5V, RX, TX, GND) and a **2.0 mm-pitch 2×4 header** (5V, 3.3V, PA9, GND / RX, TX, DP, DM). The JMT unit arrived with **no cable**. Normal 2.54 mm female jumpers fit on 5V, GND, RX, TX if the other four pins stay bare (checked on the real board, 2026-11-28) | [Hi-Link manual §4](https://www.elemon.com.ar/images/productos/hojas-de-datos/radar-modulos/hlk-ld2450.pdf), Kyle |
 | Radar data frame | 30 bytes: `AA FF 03 00`, 3 targets × 8 bytes, `55 CC`. Per target: x, y (mm), speed (cm/s), resolution, little-endian; x/y/speed use **bit 15 = 1 means positive**, value in bits 0–14. A target with x = y = 0 is empty | [ESPHome ld2450.cpp](https://api-docs.esphome.io/ld2450_8cpp_source) |
 | Radar coverage | About ±60° wide, up to about 6–8 m | Hi-Link, reseller specs |
 | Kit jumpers | Kit has **male-to-male only** (65). The screen and radar have male pins, so they need **female-to-male** jumpers | `docs/inventory.md` |
 
 ## 2. What changes on the board
 
-The RGB LED's job moves to the screen's background, and the knob's job moves
-to the touch screen, so both come **off** the board (with their wires 3–9 and
-the three 220 Ω resistors). The buzzer circuit and the Pico stay exactly as
-they are. That frees GP10–12 and GP26 and makes room.
+The knob's job moves to the touch screen, so the knob comes **off** the
+board with its wires 4 and 5. The RGB LED stays (GP10–12, wires 3 and 6–9 and
+its three 220 Ω resistors): wires 3 and 6 still meet in column 30, so it keeps
+its 3.3 V with the knob gone. The buzzer circuit and the Pico stay exactly as
+they are. That frees GP26; none of the new wires use GP10–12 or a14–a16.
 
 ### 2.1 Pin plan
 
@@ -80,6 +82,7 @@ pin n; column n on the far side (row j) is physical pin 41 − n.
 | Radar GND | GND | | top blue rail | ground |
 | Radar TX | pin 12 | GP9 | a12 | UART1 RX (radar talks, Pico listens) |
 | Radar RX | pin 11 | GP8 | a11 | UART1 TX (only for setup commands) |
+| RGB LED (unchanged) | pins 14–16 | GP10–12 | a14–a16 | as project 3, shows the meeting state |
 | Buzzer (unchanged) | pin 20 | GP15 | b20 | as project 3 |
 
 That's 16 new wires: 12 for the screen and 4 for the radar. Danger holes stay
@@ -102,7 +105,7 @@ A new `docs/wiring.md` and labelled board picture, in the project 3 style:
 wire numbers, colours, exact holes and a "what connects to what" list. Then a
 build video that follows the house rules: one part per step, exact holes said
 and shown, safety checks as their own scene, and parts removed before new
-ones added (LED and knob out first).
+ones added (knob out first).
 
 ## 3. Screen design (Figma)
 
@@ -215,7 +218,8 @@ Copy of project 3, as each project has been. New pieces:
 | `desk_timer` | stretch / today / trip (pure, tested), flash save |
 | `settings` | flash record (CRC, versioned), saved on a delay |
 
-Removed: knob reading, RGB LED driver. Buzzer and melodies stay; new tone
+Removed: knob reading. The RGB LED driver stays and mirrors the background
+state colour. Buzzer and melodies stay; new tone
 families and game sounds are added to `melodies`.
 
 Frame budget: eyes and radar dots redraw small areas only, so 20–30 updates
@@ -252,7 +256,7 @@ Hardware acceptance, when the parts arrive (Kyle with Claude):
 
 ## 8. Decisions for Kyle
 
-1. Take the RGB LED and knob off the board? (Assumed yes.)
+1. Take the knob off the board? Yes. Keep the RGB LED? Yes (Kyle, 2026-11-28).
 2. Settings owned by the robot, so the Mac app stops pushing its own on connect? (Assumed yes.)
 3. Meeting widget shows times only, no titles? (Assumed yes, privacy.)
 4. Female-to-male jumpers: 16 needed, about 20 cm (for example ELEGOO's mixed 120-pack, Amazon B01EV70C78).
