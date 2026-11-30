@@ -29,9 +29,9 @@ constexpr int W = 480, H = 320;
 uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
 // ---------------------------------------------------------------- settings changeable over serial
-uint8_t g_madctl = 0x28;  // landscape (row/column exchange) + BGR panel
+uint8_t g_madctl = 0xE8;  // landscape, turned 180° (Kyle mounts the screen upside down) + BGR
 bool g_invert = true;     // IPS panels usually need colour inversion on
-bool g_tswap = true, g_tfx = false, g_tfy = false;  // touch -> screen mapping
+bool g_tswap = true, g_tfx = true, g_tfy = true;  // touch -> screen mapping
 bool g_mirror = true;  // draw the radar as a mirror: walk right, dot goes right
 bool g_mute = false;
 
