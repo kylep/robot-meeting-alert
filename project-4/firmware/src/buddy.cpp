@@ -87,19 +87,22 @@ void lcd_init() {
   sleep_ms(150);
   lcd_cmd(0x11);  // sleep out
   sleep_ms(120);
+  // The maker's ST7796S IPS sequence for this module (lcdwiki MSP3526, ST7796_Init.txt).
+  lcd_cmd_bytes(0x3A, {0x55});  // 16-bit colour
   lcd_cmd_bytes(0xF0, {0xC3});  // unlock command set 2
   lcd_cmd_bytes(0xF0, {0x96});
-  lcd_cmd_bytes(0x3A, {0x55});  // 16-bit colour
-  lcd_cmd_bytes(0xB4, {0x01});
-  lcd_cmd_bytes(0xB6, {0x80, 0x02, 0x3B});
-  lcd_cmd_bytes(0xE8, {0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33});
-  lcd_cmd_bytes(0xC1, {0x06});
+  lcd_cmd_bytes(0xB4, {0x02});  // 2-dot inversion
+  lcd_cmd_bytes(0xB7, {0xC6});
+  lcd_cmd_bytes(0xC0, {0xC0, 0x00});
+  lcd_cmd_bytes(0xC1, {0x13});
   lcd_cmd_bytes(0xC2, {0xA7});
-  lcd_cmd_bytes(0xC5, {0x18});
-  lcd_cmd_bytes(0xE0, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18, 0x1B});
-  lcd_cmd_bytes(0xE1, {0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17, 0x1B});
+  lcd_cmd_bytes(0xC5, {0x21});  // VCOM
+  lcd_cmd_bytes(0xE8, {0x40, 0x8A, 0x1B, 0x1B, 0x23, 0x0A, 0xAC, 0x33});
+  lcd_cmd_bytes(0xE0, {0xD2, 0x05, 0x08, 0x06, 0x05, 0x02, 0x2A, 0x44, 0x46, 0x39, 0x15, 0x15, 0x2D, 0x32});
+  lcd_cmd_bytes(0xE1, {0x96, 0x08, 0x0C, 0x09, 0x09, 0x25, 0x2E, 0x43, 0x42, 0x35, 0x11, 0x11, 0x28, 0x2E});
   lcd_cmd_bytes(0xF0, {0x3C});  // lock again
   lcd_cmd_bytes(0xF0, {0x69});
+  sleep_ms(120);
   lcd_apply_orientation();
   sleep_ms(20);
   lcd_cmd(0x29);  // display on
@@ -179,6 +182,11 @@ void touch_init() {
   gpio_set_function(pins::kTouchScl, GPIO_FUNC_I2C);
   gpio_pull_up(pins::kTouchSda);
   gpio_pull_up(pins::kTouchScl);
+  // Long jumpers: soft, slow edges so the clock doesn't ring.
+  for (unsigned p : {pins::kTouchSda, pins::kTouchScl}) {
+    gpio_set_slew_rate(p, GPIO_SLEW_RATE_SLOW);
+    gpio_set_drive_strength(p, GPIO_DRIVE_STRENGTH_2MA);
+  }
   gpio_init(pins::kTouchInt);
   gpio_set_dir(pins::kTouchInt, GPIO_IN);
   gpio_pull_up(pins::kTouchInt);
@@ -313,9 +321,15 @@ int people() {
 float lateral(const rma4::Target& t) { return g_mirror ? -t.x_mm : t.x_mm; }
 
 // ---------------------------------------------------------------- screens
-void test_pattern() {
-  const uint16_t c[6] = {RED, GREEN, BLUE, WHITE, YELLOW, BLACK};
-  const char* name[6] = {"RED", "GREEN", "BLUE", "WHITE", "YELLOW", "BLACK"};
+void test_pattern(bool reverse = false) {
+  const uint16_t c0[6] = {RED, GREEN, BLUE, WHITE, YELLOW, BLACK};
+  const char* n0[6] = {"RED", "GREEN", "BLUE", "WHITE", "YELLOW", "BLACK"};
+  uint16_t c[6];
+  const char* name[6];
+  for (int i = 0; i < 6; ++i) {
+    c[i] = c0[reverse ? 5 - i : i];
+    name[i] = n0[reverse ? 5 - i : i];
+  }
   for (int i = 0; i < 6; ++i) {
     fill(i * 80, 0, 80, H, c[i]);
     uint16_t ink = (i == 3 || i == 4) ? BLACK : WHITE;
@@ -553,17 +567,41 @@ void command(const char* s) {
     printf("RST released\n");
     return;
   }
+  else if (strcmp(s, "tbench") == 0) {
+    // Chip-ID reads (register A3 must be 0x64) at a range of bus speeds.
+    const unsigned hz[] = {5000, 8000, 10000, 15000, 20000, 30000, 50000, 100000};
+    for (unsigned f : hz) {
+      i2c_set_baudrate(i2c0, f);
+      int ok = 0;
+      for (int i = 0; i < 20; ++i) {
+        uint8_t id = 0xA3, v = 0;
+        if (i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 30000) == 1 &&
+            i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 30000) == 1 && v == 0x64)
+          ++ok;
+        watchdog_update();
+      }
+      printf("tbench %6u Hz: %2d/20\n", f, ok);
+    }
+    i2c_set_baudrate(i2c0, 100000);
+    return;
+  }
+  else if (sscanf(s, "pattern %d %d", &a, &b) == 2) {  // order (0/1), seconds
+    test_pattern(a != 0);
+    for (int ms = b * 1000; ms > 0; ms -= 50) { sleep_ms(50); watchdog_update(); }
+    g_redraw_all = true;
+    return;
+  }
   else if (strcmp(s, "treg") == 0) {
     // Raw touch registers 0x00..0x0F, then a few ID registers, and the INT pin.
     uint8_t reg = 0, d[16] = {};
-    int w = i2c_write_timeout_us(i2c0, 0x38, &reg, 1, false, 3000);
-    int rd = i2c_read_timeout_us(i2c0, 0x38, d, 16, false, 3000);
+    int w = i2c_write_timeout_us(i2c0, 0x38, &reg, 1, false, 30000);
+    int rd = i2c_read_timeout_us(i2c0, 0x38, d, 16, false, 30000);
     printf("treg w=%d r=%d int=%d:", w, rd, gpio_get(pins::kTouchInt));
     for (uint8_t v : d) printf(" %02x", v);
     for (uint8_t id : {0x80, 0x88, 0xA3, 0xA4, 0xA6, 0xA8, 0xA5}) {
       uint8_t v = 0xEE;
-      i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 3000);
-      i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 3000);
+      i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 30000);
+      i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 30000);
       printf(" [%02x]=%02x", id, v);
     }
     printf("\n");
