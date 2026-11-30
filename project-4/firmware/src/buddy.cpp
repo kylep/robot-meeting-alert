@@ -186,7 +186,7 @@ void touch_init() {
   gpio_put(pins::kTouchRst, 0);
   sleep_ms(10);
   gpio_put(pins::kTouchRst, 1);
-  sleep_ms(300);
+  sleep_ms(400);  // the chip ignores the bus for a while after reset
 }
 
 void touch_scan() {
@@ -446,12 +446,18 @@ void init() {
   backlight_init(85);
   touch_init();
   radar_init();
-  touch_scan();
   sleep_ms(700);  // test pattern on screen for about a second
+  touch_scan();
 }
 
 bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   bool radar_new = radar_poll();
+  // Missed the touch chip at boot? Look again every 2 s until it answers.
+  static uint32_t next_scan = 0;
+  if (g_touch_addr < 0 && t >= next_scan) {
+    next_scan = t + 2000;
+    touch_scan();
+  }
   bool tapped = false;
   int sx, sy, rx, ry;
   bool down = touch_read(sx, sy, rx, ry);
