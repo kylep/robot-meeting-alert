@@ -15,6 +15,7 @@
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
+#include "hardware/watchdog.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "buddy.hpp"
@@ -173,7 +174,7 @@ int g_touch_addr = -1;
 uint32_t g_touches = 0;
 
 void touch_init() {
-  i2c_init(i2c0, 400'000);
+  i2c_init(i2c0, 100'000);  // slow: the module's pull-ups are weak
   gpio_set_function(pins::kTouchSda, GPIO_FUNC_I2C);
   gpio_set_function(pins::kTouchScl, GPIO_FUNC_I2C);
   gpio_pull_up(pins::kTouchSda);
@@ -511,6 +512,63 @@ void command(const char* s) {
   else if (strcmp(s, "mirror") == 0) g_mirror = !g_mirror;
   else if (strcmp(s, "scan") == 0) { touch_scan(); return; }
   else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
+  else if (sscanf(s, "i2c %d", &a) == 1) { printf("i2c now %u Hz\n", i2c_set_baudrate(i2c0, a)); return; }
+  else if (strcmp(s, "tpins") == 0) {
+    // Line levels of the four touch wires: with pull-ups, then with pull-downs.
+    // A line that follows the pull is floating (not driven by anything).
+    const unsigned p[4] = {pins::kTouchSda, pins::kTouchScl, pins::kTouchInt, pins::kTouchRst};
+    for (unsigned q : p) gpio_set_function(q, GPIO_FUNC_SIO), gpio_set_dir(q, GPIO_IN);
+    for (int pass = 0; pass < 2; ++pass) {
+      for (unsigned q : p) gpio_set_pulls(q, pass == 0, pass == 1);
+      sleep_ms(5);
+      printf("tpins pull-%s: SDA=%d SCL=%d INT=%d RST=%d\n", pass ? "down" : "up", gpio_get(p[0]),
+             gpio_get(p[1]), gpio_get(p[2]), gpio_get(p[3]));
+    }
+    touch_init();
+    return;
+  }
+  else if (sscanf(s, "treset %d %d", &a, &b) == 2) {
+    auto wait = [](int ms) {  // keep the watchdog fed
+      for (; ms > 0; ms -= 50) { sleep_ms(ms < 50 ? ms : 50); watchdog_update(); }
+    };
+    gpio_set_dir(pins::kTouchRst, GPIO_OUT);
+    gpio_put(pins::kTouchRst, 0);
+    wait(a);
+    gpio_put(pins::kTouchRst, 1);
+    wait(b);
+    printf("treset low %d ms, waited %d ms\n", a, b);
+    return;
+  }
+  else if (strcmp(s, "tscanlow") == 0) {  // scan while RST is held low
+    gpio_set_dir(pins::kTouchRst, GPIO_OUT);
+    gpio_put(pins::kTouchRst, 0);
+    sleep_ms(20);
+    printf("RST low (pin reads %d) ", gpio_get(pins::kTouchRst));
+    touch_scan();
+    gpio_put(pins::kTouchRst, 1);
+    return;
+  }
+  else if (strcmp(s, "trelease") == 0) {  // stop driving RST; the module's pull-up holds it high
+    gpio_set_dir(pins::kTouchRst, GPIO_IN);
+    printf("RST released\n");
+    return;
+  }
+  else if (strcmp(s, "treg") == 0) {
+    // Raw touch registers 0x00..0x0F, then a few ID registers, and the INT pin.
+    uint8_t reg = 0, d[16] = {};
+    int w = i2c_write_timeout_us(i2c0, 0x38, &reg, 1, false, 3000);
+    int rd = i2c_read_timeout_us(i2c0, 0x38, d, 16, false, 3000);
+    printf("treg w=%d r=%d int=%d:", w, rd, gpio_get(pins::kTouchInt));
+    for (uint8_t v : d) printf(" %02x", v);
+    for (uint8_t id : {0x80, 0x88, 0xA3, 0xA4, 0xA6, 0xA8, 0xA5}) {
+      uint8_t v = 0xEE;
+      i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 3000);
+      i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 3000);
+      printf(" [%02x]=%02x", id, v);
+    }
+    printf("\n");
+    return;
+  }
   else if (strcmp(s, "stat") == 0) {
     printf("buddy: radar %lu/s bytes=%lu dropped=%lu over=%lu | touch 0x%02x taps=%lu | ",
            (unsigned long)g_fps, (unsigned long)g_rx_bytes, (unsigned long)g_parser.dropped_bytes(),
