@@ -1,61 +1,58 @@
-// Project 4 bring-up: checks the new wiring and shows it working.
-//   1. Colour test pattern (is the screen wired, are the colours right?)
-//   2. Live screen: eyes that follow the nearest person, a top-down radar with
-//      a dot per person, and a ring wherever you touch (with a chirp).
-//   3. RGB LED: green while the radar sees someone, dim blue when nobody.
-// A status line goes to USB serial every 2 s; a few commands fix screen
-// orientation without reflashing (type "help").
-#include <cmath>
+// Project 4: the desk buddy. Project 3's meeting alert (Wi-Fi, calendar, RGB
+// LED, buzzer; all behaviour in ../../project-3/shared/rma3) plus the touch
+// screen and radar (buddy.cpp). The knob is gone: volume is fixed for now.
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
-#include <initializer_list>
 
-#include "font8x8_basic.h"
 #include "hardware/clocks.h"
-#include "hardware/i2c.h"
-#include "hardware/irq.h"
+#include "hardware/flash.h"
 #include "hardware/pwm.h"
-#include "hardware/spi.h"
-#include "hardware/uart.h"
+#include "hardware/watchdog.h"
+#include "lwip/apps/mdns.h"
+#include "lwip/ip4_addr.h"
+#include "lwip/netif.h"
+#include "lwip/tcp.h"
+#include "pico/cyw43_arch.h"
+#include "pico/flash.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
+#include "buddy.hpp"
 #include "pins.hpp"
-#include "rma4/ld2450.hpp"
+#include "rma3/device.hpp"
+#include "rma3/wifi.hpp"
 
 namespace {
 
-constexpr int W = 480, H = 320;
+constexpr unsigned kLedPins[3] = {pins::kRed, pins::kGreen, pins::kBlue};
+constexpr uint16_t kPort = 4242;
+// Wi-Fi settings live in the last 4 KB sector of the 4 MB flash.
+constexpr uint32_t kFlashOffset = PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE;
+
+rma3::Device g_dev;
+uint16_t g_led[3] = {0, 0, 0};
+rma3::Tone g_tone;
+uint32_t g_chirp_until = 0;  // a short beep when the screen is touched
+// Where the knob would be: about 70 %, in raw ADC counts.
+constexpr uint16_t kFixedKnobRaw = 2850;
+
 uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
-// ---------------------------------------------------------------- settings changeable over serial
-uint8_t g_madctl = 0xE8;  // landscape, turned 180° (Kyle mounts the screen upside down) + BGR
-bool g_invert = true;     // IPS panels usually need colour inversion on
-bool g_tswap = true, g_tfx = true, g_tfy = true;  // touch -> screen mapping
-bool g_mirror = true;  // draw the radar as a mirror: walk right, dot goes right
-bool g_mute = false;
+// ---------------------------------------------------------------- outputs
 
-// ---------------------------------------------------------------- LED + buzzer (as project 3)
-constexpr unsigned kLedPins[3] = {pins::kRed, pins::kGreen, pins::kBlue};
-
+// Common-anode RGB LED: a colour is on while its pin is LOW. Inverting the PWM
+// output makes level 65535 mean "fully on" and level 0 (pin high) "off".
 void led_init() {
   for (unsigned pin : kLedPins) {
     uint slice = pwm_gpio_to_slice_num(pin);
     pwm_config cfg = pwm_get_default_config();
-    pwm_config_set_wrap(&cfg, 65535);
+    pwm_config_set_wrap(&cfg, 65535);  // 150 MHz / 65536 = ~2.3 kHz, no visible flicker
     pwm_config_set_clkdiv_int(&cfg, 1);
-    pwm_config_set_output_polarity(&cfg, true, true);  // common anode: LOW = on
+    pwm_config_set_output_polarity(&cfg, true, true);
     pwm_init(slice, &cfg, false);
     pwm_set_chan_level(slice, pwm_gpio_to_channel(pin), 0);
   }
   for (unsigned pin : kLedPins) pwm_set_enabled(pwm_gpio_to_slice_num(pin), true);
-  for (unsigned pin : kLedPins) gpio_set_function(pin, GPIO_FUNC_PWM);
-}
-
-void led_set(uint16_t r, uint16_t g, uint16_t b) {
-  const uint16_t v[3] = {r, g, b};
-  for (int i = 0; i < 3; ++i)
-    pwm_set_chan_level(pwm_gpio_to_slice_num(kLedPins[i]), pwm_gpio_to_channel(kLedPins[i]), v[i]);
+  for (unsigned pin : kLedPins) gpio_set_function(pin, GPIO_FUNC_PWM);  // pins go high: off
 }
 
 void buzzer_init() {
@@ -67,566 +64,347 @@ void buzzer_init() {
   gpio_set_function(pins::kBuzzer, GPIO_FUNC_PWM);
 }
 
-void buzzer_tone(uint32_t hz) {
+// Integer clock divider (fractional dividers make notes wobble), wrap sized
+// so one PWM period is one cycle of the note.
+void buzzer_set(const rma3::Tone& t) {
   uint slice = pwm_gpio_to_slice_num(pins::kBuzzer);
   uint chan = pwm_gpio_to_channel(pins::kBuzzer);
-  pwm_set_chan_level(slice, chan, 0);
-  if (hz == 0 || g_mute) return;
+  pwm_set_chan_level(slice, chan, 0);  // silence first; change pitch while quiet
+  if (t.hz == 0 || t.duty_permille == 0) return;
   uint32_t sys = clock_get_hz(clk_sys);
-  uint32_t div = (sys + 65536u * hz - 1) / (65536u * hz);
+  uint32_t div = (sys + 65536u * t.hz - 1) / (65536u * t.hz);
   if (div < 1) div = 1;
   if (div > 255) div = 255;
-  uint32_t wrap = (sys + div * hz / 2) / (div * hz) - 1;
+  uint32_t wrap = (sys + div * t.hz / 2) / (div * t.hz) - 1;
   if (wrap > 65535) wrap = 65535;
   pwm_set_clkdiv_int_frac(slice, div, 0);
   pwm_set_wrap(slice, wrap);
-  pwm_set_chan_level(slice, chan, static_cast<uint16_t>((wrap + 1) * 3 / 10));  // 30 % duty
+  uint32_t duty = t.duty_permille > 500 ? 500 : t.duty_permille;  // never above 50 %
+  pwm_set_chan_level(slice, chan, static_cast<uint16_t>((wrap + 1) * duty / 1000));
 }
 
-// Non-blocking beeps: a short queue of (hz, ms) notes played from the loop.
-struct Note { uint16_t hz, ms; };
-Note g_notes[8];
-int g_note_n = 0, g_note_i = 0;
-uint32_t g_note_end = 0;
-
-void play(std::initializer_list<Note> notes) {
-  g_note_n = 0;
-  for (const Note& n : notes)
-    if (g_note_n < 8) g_notes[g_note_n++] = n;
-  g_note_i = -1;
-  g_note_end = 0;
+void apply_outputs() {
+  for (int ch = 0; ch < 3; ++ch) {
+    uint16_t level = g_dev.led_level(ch);
+    if (level != g_led[ch]) {
+      g_led[ch] = level;
+      pwm_set_chan_level(pwm_gpio_to_slice_num(kLedPins[ch]), pwm_gpio_to_channel(kLedPins[ch]), level);
+    }
+  }
+  rma3::Tone t = g_dev.tone();
+  if (t.hz == 0 && now_ms() < g_chirp_until) t = rma3::Tone{2200, 150};  // alerts win
+  if (t.hz != g_tone.hz || t.duty_permille != g_tone.duty_permille) {
+    g_tone = t;
+    buzzer_set(t);
+  }
 }
 
-void sound_tick(uint32_t t) {
-  if (g_note_i >= g_note_n) return;
-  if (g_note_i >= 0 && t < g_note_end) return;
-  ++g_note_i;
-  if (g_note_i >= g_note_n) {
-    buzzer_tone(0);
+// ---------------------------------------------------------------- network
+
+bool g_wifi_ok = false;  // the CYW43 chip started
+rma3::StoredRecord g_record;  // Wi-Fi settings + pairing key, as saved in flash
+rma3::WifiSupervisor g_sup;
+
+// One TCP client at a time. lwIP callbacks run inside cyw43_arch_poll(), in
+// the main loop, so no locking is needed.
+tcp_pcb* g_client = nullptr;
+uint32_t g_client_since = 0, g_client_rx = 0;  // ms: accepted, last bytes in
+uint8_t g_rx[512];
+size_t g_rx_head = 0, g_rx_len = 0;
+
+struct netif* sta_netif() { return &cyw43_state.netif[CYW43_ITF_STA]; }
+
+void drop_client() {
+  if (!g_client) return;
+  tcp_arg(g_client, nullptr);
+  tcp_recv(g_client, nullptr);
+  tcp_err(g_client, nullptr);
+  if (tcp_close(g_client) != ERR_OK) tcp_abort(g_client);
+  g_client = nullptr;
+  g_rx_len = 0;
+}
+
+err_t on_recv(void*, tcp_pcb* pcb, pbuf* p, err_t) {
+  if (pcb != g_client) {
+    if (p) pbuf_free(p);
+    return ERR_OK;
+  }
+  if (!p) {  // client closed
+    drop_client();
+    return ERR_OK;
+  }
+  if (p->tot_len > sizeof g_rx - g_rx_len) return ERR_MEM;  // lwIP offers it again later
+  g_client_rx = now_ms();
+  for (pbuf* q = p; q; q = q->next) {
+    const uint8_t* d = static_cast<const uint8_t*>(q->payload);
+    for (u16_t i = 0; i < q->len; ++i) g_rx[(g_rx_head + g_rx_len++) % sizeof g_rx] = d[i];
+  }
+  tcp_recved(pcb, p->tot_len);
+  pbuf_free(p);
+  return ERR_OK;
+}
+
+void on_err(void*, err_t) {  // lwIP already freed the pcb
+  g_client = nullptr;
+  g_rx_len = 0;
+}
+
+err_t on_accept(void*, tcp_pcb* pcb, err_t err) {
+  if (err != ERR_OK || !pcb) return ERR_VAL;
+  // A paired Mac that is actively talking keeps the robot; a newcomer can't
+  // kick it off. Otherwise the newest connection wins (the work laptop can
+  // take over once the personal Mac's app is quit or asleep).
+  uint32_t t = now_ms();
+  if (g_client && g_dev.net_authed() && t - g_client_rx < 5000) {
+    tcp_abort(pcb);
+    return ERR_ABRT;
+  }
+  drop_client();
+  g_client = pcb;
+  g_client_since = g_client_rx = t;
+  g_rx_head = g_rx_len = 0;
+  rng_128_t nonce;
+  get_rand_128(&nonce);
+  g_dev.begin_net_session(reinterpret_cast<const uint8_t*>(&nonce));
+  ip_set_option(pcb, SOF_KEEPALIVE);  // notice a Mac that vanished
+  pcb->keep_idle = 10000;
+  pcb->keep_intvl = 2000;
+  pcb->keep_cnt = 3;
+  tcp_nagle_disable(pcb);
+  tcp_recv(pcb, on_recv);
+  tcp_err(pcb, on_err);
+  return ERR_OK;
+}
+
+void server_start() {
+  tcp_pcb* pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
+  if (!pcb) return;
+  if (tcp_bind(pcb, IP_ANY_TYPE, kPort) != ERR_OK) {
+    tcp_close(pcb);
     return;
   }
-  buzzer_tone(g_notes[g_note_i].hz);
-  g_note_end = t + g_notes[g_note_i].ms;
-}
-
-// ---------------------------------------------------------------- screen (ST7796U over SPI0)
-uint16_t g_fb[W * H];  // 300 KB frame buffer, pixels stored byte-swapped for SPI
-
-constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
-  uint16_t v = static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
-  return static_cast<uint16_t>((v >> 8) | (v << 8));
-}
-
-constexpr uint16_t BLACK = rgb(0, 0, 0), WHITE = rgb(255, 255, 255), RED = rgb(255, 0, 0),
-                   GREEN = rgb(0, 255, 0), BLUE = rgb(0, 0, 255), YELLOW = rgb(255, 230, 0),
-                   GREY = rgb(90, 96, 110), BG = rgb(16, 20, 32), BAR = rgb(30, 36, 56),
-                   WEDGE = rgb(14, 48, 34), RING = rgb(40, 120, 80), DIM = rgb(150, 160, 180);
-constexpr uint16_t kDot[3] = {rgb(255, 120, 60), rgb(80, 200, 255), rgb(240, 90, 220)};
-
-void lcd_cmd(uint8_t c, const uint8_t* d = nullptr, size_t n = 0) {
-  gpio_put(pins::kLcdCs, 0);
-  gpio_put(pins::kLcdDc, 0);
-  spi_write_blocking(spi0, &c, 1);
-  if (n) {
-    gpio_put(pins::kLcdDc, 1);
-    spi_write_blocking(spi0, d, n);
-  }
-  gpio_put(pins::kLcdCs, 1);
-}
-
-void lcd_cmd_bytes(uint8_t c, std::initializer_list<uint8_t> d) {
-  uint8_t buf[16];
-  size_t n = 0;
-  for (uint8_t b : d) buf[n++] = b;
-  lcd_cmd(c, buf, n);
-}
-
-void lcd_apply_orientation() {
-  lcd_cmd_bytes(0x36, {g_madctl});
-  lcd_cmd(g_invert ? 0x21 : 0x20);
-}
-
-void lcd_init() {
-  spi_init(spi0, 30'000'000);
-  gpio_set_function(pins::kLcdSck, GPIO_FUNC_SPI);
-  gpio_set_function(pins::kLcdMosi, GPIO_FUNC_SPI);
-  for (unsigned p : {pins::kLcdCs, pins::kLcdDc, pins::kLcdRst}) {
-    gpio_init(p);
-    gpio_set_dir(p, GPIO_OUT);
-    gpio_put(p, 1);
-  }
-  gpio_put(pins::kLcdRst, 0);
-  sleep_ms(20);
-  gpio_put(pins::kLcdRst, 1);
-  sleep_ms(150);
-  lcd_cmd(0x01);  // software reset
-  sleep_ms(150);
-  lcd_cmd(0x11);  // sleep out
-  sleep_ms(120);
-  lcd_cmd_bytes(0xF0, {0xC3});  // unlock command set 2
-  lcd_cmd_bytes(0xF0, {0x96});
-  lcd_cmd_bytes(0x3A, {0x55});  // 16-bit colour
-  lcd_cmd_bytes(0xB4, {0x01});
-  lcd_cmd_bytes(0xB6, {0x80, 0x02, 0x3B});
-  lcd_cmd_bytes(0xE8, {0x40, 0x8A, 0x00, 0x00, 0x29, 0x19, 0xA5, 0x33});
-  lcd_cmd_bytes(0xC1, {0x06});
-  lcd_cmd_bytes(0xC2, {0xA7});
-  lcd_cmd_bytes(0xC5, {0x18});
-  lcd_cmd_bytes(0xE0, {0xF0, 0x09, 0x0B, 0x06, 0x04, 0x15, 0x2F, 0x54, 0x42, 0x3C, 0x17, 0x14, 0x18, 0x1B});
-  lcd_cmd_bytes(0xE1, {0xE0, 0x09, 0x0B, 0x06, 0x04, 0x03, 0x2B, 0x43, 0x42, 0x3B, 0x16, 0x14, 0x17, 0x1B});
-  lcd_cmd_bytes(0xF0, {0x3C});  // lock again
-  lcd_cmd_bytes(0xF0, {0x69});
-  lcd_apply_orientation();
-  sleep_ms(20);
-  lcd_cmd(0x29);  // display on
-}
-
-void backlight_init(unsigned percent) {
-  uint slice = pwm_gpio_to_slice_num(pins::kLcdBl);
-  pwm_config cfg = pwm_get_default_config();
-  pwm_config_set_clkdiv_int(&cfg, 15);  // 10 MHz
-  pwm_config_set_wrap(&cfg, 999);       // 10 kHz, no flicker
-  pwm_init(slice, &cfg, true);
-  pwm_set_chan_level(slice, pwm_gpio_to_channel(pins::kLcdBl), static_cast<uint16_t>(percent * 10));
-  gpio_set_function(pins::kLcdBl, GPIO_FUNC_PWM);
-}
-
-void push(int x, int y, int w, int h) {
-  if (x < 0) { w += x; x = 0; }
-  if (y < 0) { h += y; y = 0; }
-  if (x + w > W) w = W - x;
-  if (y + h > H) h = H - y;
-  if (w <= 0 || h <= 0) return;
-  const int x1 = x + w - 1, y1 = y + h - 1;
-  lcd_cmd_bytes(0x2A, {uint8_t(x >> 8), uint8_t(x), uint8_t(x1 >> 8), uint8_t(x1)});
-  lcd_cmd_bytes(0x2B, {uint8_t(y >> 8), uint8_t(y), uint8_t(y1 >> 8), uint8_t(y1)});
-  uint8_t c = 0x2C;
-  gpio_put(pins::kLcdCs, 0);
-  gpio_put(pins::kLcdDc, 0);
-  spi_write_blocking(spi0, &c, 1);
-  gpio_put(pins::kLcdDc, 1);
-  for (int r = y; r <= y1; ++r)
-    spi_write_blocking(spi0, reinterpret_cast<const uint8_t*>(&g_fb[r * W + x]), size_t(w) * 2);
-  gpio_put(pins::kLcdCs, 1);
-}
-
-// ---------------------------------------------------------------- drawing into the frame buffer
-void fill(int x, int y, int w, int h, uint16_t c) {
-  int x0 = x < 0 ? 0 : x, y0 = y < 0 ? 0 : y;
-  int x1 = x + w > W ? W : x + w, y1 = y + h > H ? H : y + h;
-  for (int r = y0; r < y1; ++r)
-    for (int i = x0; i < x1; ++i) g_fb[r * W + i] = c;
-}
-
-void disc(int cx, int cy, int r, uint16_t c) {
-  for (int dy = -r; dy <= r; ++dy) {
-    int dx = static_cast<int>(std::sqrt(float(r * r - dy * dy)));
-    fill(cx - dx, cy + dy, 2 * dx + 1, 1, c);
-  }
-}
-
-void ring(int cx, int cy, int r_out, int r_in, uint16_t c) {
-  for (int dy = -r_out; dy <= r_out; ++dy)
-    for (int dx = -r_out; dx <= r_out; ++dx) {
-      int d2 = dx * dx + dy * dy;
-      if (d2 <= r_out * r_out && d2 >= r_in * r_in) {
-        int x = cx + dx, y = cy + dy;
-        if (x >= 0 && x < W && y >= 0 && y < H) g_fb[y * W + x] = c;
-      }
-    }
-}
-
-void text(int x, int y, const char* s, int scale, uint16_t c) {
-  for (; *s; ++s, x += 8 * scale) {
-    const uint8_t* g = font8x8_basic[static_cast<uint8_t>(*s) & 0x7F];
-    for (int r = 0; r < 8; ++r)
-      for (int b = 0; b < 8; ++b)
-        if (g[r] & (1u << b)) fill(x + b * scale, y + r * scale, scale, scale, c);
-  }
-}
-
-// ---------------------------------------------------------------- touch (FT6336U over I2C0)
-int g_touch_addr = -1;
-uint32_t g_touches = 0;
-
-void touch_init() {
-  i2c_init(i2c0, 400'000);
-  gpio_set_function(pins::kTouchSda, GPIO_FUNC_I2C);
-  gpio_set_function(pins::kTouchScl, GPIO_FUNC_I2C);
-  gpio_pull_up(pins::kTouchSda);
-  gpio_pull_up(pins::kTouchScl);
-  gpio_init(pins::kTouchInt);
-  gpio_set_dir(pins::kTouchInt, GPIO_IN);
-  gpio_pull_up(pins::kTouchInt);
-  gpio_init(pins::kTouchRst);
-  gpio_set_dir(pins::kTouchRst, GPIO_OUT);
-  gpio_put(pins::kTouchRst, 0);
-  sleep_ms(10);
-  gpio_put(pins::kTouchRst, 1);
-  sleep_ms(300);
-}
-
-void touch_scan() {
-  g_touch_addr = -1;
-  printf("i2c scan:");
-  for (int a = 0x08; a < 0x78; ++a) {
-    uint8_t rx;
-    if (i2c_read_timeout_us(i2c0, a, &rx, 1, false, 3000) >= 0) {
-      printf(" 0x%02x", a);
-      if (g_touch_addr < 0 || a == 0x38) g_touch_addr = a;
-    }
-  }
-  printf(g_touch_addr < 0 ? " nothing found\n" : "\n");
-}
-
-// Returns true with screen coordinates while a finger is down.
-bool touch_read(int& sx, int& sy, int& rawx, int& rawy) {
-  if (g_touch_addr < 0) return false;
-  uint8_t reg = 0x02, b[5];
-  if (i2c_write_timeout_us(i2c0, g_touch_addr, &reg, 1, true, 3000) != 1) return false;
-  if (i2c_read_timeout_us(i2c0, g_touch_addr, b, 5, false, 3000) != 5) return false;
-  int n = b[0] & 0x0F;
-  if (n < 1 || n > 2) return false;
-  rawx = ((b[1] & 0x0F) << 8) | b[2];  // panel's own portrait axes: 0..319
-  rawy = ((b[3] & 0x0F) << 8) | b[4];  //                           0..479
-  int x = g_tswap ? rawy : rawx, y = g_tswap ? rawx : rawy;
-  if (g_tfx) x = W - 1 - x;
-  if (g_tfy) y = H - 1 - y;
-  sx = x < 0 ? 0 : (x >= W ? W - 1 : x);
-  sy = y < 0 ? 0 : (y >= H ? H - 1 : y);
-  return true;
-}
-
-// ---------------------------------------------------------------- radar (LD2450 over UART1, IRQ)
-constexpr uint32_t kRxSize = 2048;
-volatile uint8_t g_rxbuf[kRxSize];
-volatile uint32_t g_rx_head = 0, g_rx_tail = 0, g_rx_over = 0, g_rx_bytes = 0;
-
-void on_uart1() {
-  while (uart_is_readable(uart1)) {
-    uint8_t b = static_cast<uint8_t>(uart_get_hw(uart1)->dr);
-    uint32_t next = (g_rx_head + 1) % kRxSize;
-    if (next == g_rx_tail) {
-      ++g_rx_over;
-    } else {
-      g_rxbuf[g_rx_head] = b;
-      g_rx_head = next;
-    }
-    ++g_rx_bytes;
-  }
-}
-
-void radar_init() {
-  uart_init(uart1, 256000);
-  gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
-  gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
-  uart_set_format(uart1, 8, 1, UART_PARITY_NONE);
-  uart_set_hw_flow(uart1, false, false);
-  uart_set_fifo_enabled(uart1, true);
-  irq_set_exclusive_handler(UART1_IRQ, on_uart1);
-  irq_set_enabled(UART1_IRQ, true);
-  uart_set_irq_enables(uart1, true, false);
-}
-
-
-// Count signal edges on both radar wires (as plain inputs) for half a second,
-// to see which wire the radar is talking on.
-void radar_probe() {
-  uart_set_irq_enables(uart1, false, false);
-  for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) {
-    gpio_init(p);
-    gpio_set_dir(p, GPIO_IN);
-    gpio_pull_up(p);
-  }
-  sleep_ms(5);
-  uint32_t edges[2] = {0, 0};
-  bool last[2] = {gpio_get(pins::kRadarTx), gpio_get(pins::kRadarRx)};
-  bool idle[2] = {last[0], last[1]};
-  absolute_time_t end = make_timeout_time_ms(500);
-  while (!time_reached(end)) {
-    bool v[2] = {gpio_get(pins::kRadarTx), gpio_get(pins::kRadarRx)};
-    for (int i = 0; i < 2; ++i)
-      if (v[i] != last[i]) { ++edges[i]; last[i] = v[i]; }
-  }
-  printf("probe: GP8 idle=%d edges=%lu | GP9 idle=%d edges=%lu\n", idle[0], (unsigned long)edges[0],
-         idle[1], (unsigned long)edges[1]);
-  for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_disable_pulls(p);
-  gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
-  gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
-  uart_set_irq_enables(uart1, true, false);
-}
-
-rma4::Ld2450Parser g_parser;
-rma4::RadarFrame g_frame;
-uint32_t g_frame_at = 0, g_seen_at = 0;
-
-bool radar_poll() {
-  bool got = false;
-  while (g_rx_tail != g_rx_head) {
-    uint8_t b = g_rxbuf[g_rx_tail];
-    g_rx_tail = (g_rx_tail + 1) % kRxSize;
-    rma4::RadarFrame f;
-    if (g_parser.feed(b, f)) {
-      g_frame = f;
-      g_frame_at = now_ms();
-      got = true;
-    }
-  }
-  if (got)
-    for (const auto& t : g_frame.t)
-      if (t.present) g_seen_at = g_frame_at;
-  return got;
-}
-
-int people() {
-  if (now_ms() - g_frame_at > 1500) return 0;
-  int n = 0;
-  for (const auto& t : g_frame.t) n += t.present ? 1 : 0;
-  return n;
-}
-
-// Lateral position as the person in front of the screen sees it.
-float lateral(const rma4::Target& t) { return g_mirror ? -t.x_mm : t.x_mm; }
-
-// ---------------------------------------------------------------- screens
-void test_pattern() {
-  const uint16_t c[6] = {RED, GREEN, BLUE, WHITE, YELLOW, BLACK};
-  const char* name[6] = {"RED", "GREEN", "BLUE", "WHITE", "YELLOW", "BLACK"};
-  for (int i = 0; i < 6; ++i) {
-    fill(i * 80, 0, 80, H, c[i]);
-    uint16_t ink = (i == 3 || i == 4) ? BLACK : WHITE;
-    text(i * 80 + (80 - 8 * int(strlen(name[i]))) / 2, 150, name[i], 1, ink);
-  }
-  text(8, 8, "TOP LEFT", 2, BLACK);
-  push(0, 0, W, H);
-}
-
-constexpr int kBarH = 26;
-constexpr int kEyesW = 200;
-constexpr int kOx = 340, kOy = 308;  // radar position on screen
-constexpr float kPxPerMm = 160.0f / 6000.0f;
-
-uint32_t g_fps = 0;  // radar frames in the last second
-
-void draw_bar() {
-  fill(0, 0, W, kBarH, BAR);
-  text(6, 5, "DESK BUDDY", 2, WHITE);
-  bool radar_ok = now_ms() - g_frame_at < 1500;
-  char s[24];
-  snprintf(s, sizeof s, radar_ok ? "RADAR %2lu/s" : "RADAR --", (unsigned long)g_fps);
-  text(190, 5, s, 2, radar_ok ? GREEN : RED);
-  text(370, 5, g_touch_addr >= 0 ? "TOUCH OK" : "TOUCH --", 2, g_touch_addr >= 0 ? GREEN : RED);
-}
-
-uint32_t g_blink_at = 0;
-float g_px = 0, g_py = 0;  // smoothed pupil offset
-
-void draw_eyes(uint32_t t) {
-  fill(0, kBarH, kEyesW, H - kBarH, BG);
-  int n = people();
-  const rma4::Target* near = nullptr;
-  for (const auto& tg : g_frame.t)
-    if (n && tg.present && (!near || tg.y_mm < near->y_mm)) near = &tg;
-  bool asleep = g_seen_at == 0 || t - g_seen_at > 60'000;
-  float want_x = 0, want_y = 0;
-  if (near) {
-    float ang = std::atan2(lateral(*near), float(near->y_mm > 1 ? near->y_mm : 1));
-    want_x = ang / 1.05f;
-    want_x = want_x < -1 ? -1 : (want_x > 1 ? 1 : want_x);
-    float close = (2500.0f - float(near->y_mm)) / 2500.0f;
-    want_y = close < 0 ? 0 : (close > 1 ? 1 : close);
-  }
-  g_px += (want_x * 20 - g_px) * 0.35f;
-  g_py += (want_y * 10 - g_py) * 0.35f;
-  if (t > g_blink_at + 150 && get_rand_32() % 90 == 0) g_blink_at = t;
-  bool blink = t - g_blink_at < 150;
-  const int cy = 150, r = 40;
-  for (int cx : {55, 145}) {
-    if (asleep || blink) {
-      fill(cx - r, cy - 3, 2 * r, 6, WHITE);
-    } else {
-      disc(cx, cy, r, WHITE);
-      disc(cx + int(g_px), cy + int(g_py), 17, BLACK);
-      disc(cx + int(g_px) + 6, cy + int(g_py) - 6, 4, WHITE);
-    }
-  }
-  // Smile: the bottom part of a ring.
-  for (int dy = 0; dy <= 45; ++dy)
-    for (int dx = -45; dx <= 45; ++dx) {
-      int d2 = dx * dx + dy * dy;
-      if (dy > 22 && d2 <= 45 * 45 && d2 >= 40 * 40) g_fb[(195 + dy) * W + 100 + dx] = WHITE;
-    }
-  if (asleep) {
-    text(120, 95, "z", 2, DIM);
-    text(140, 80, "z", 2, DIM);
-    text(160, 65, "z", 2, DIM);
-  }
-  char s[24];
-  if (n == 0) snprintf(s, sizeof s, "nobody here");
-  else snprintf(s, sizeof s, n == 1 ? "I see you!" : "I see %d of you", n);
-  text((kEyesW - 16 * int(strlen(s))) / 2 > 0 ? (kEyesW - 16 * int(strlen(s))) / 2 : 0, 280, s,
-       strlen(s) > 12 ? 1 : 2, WHITE);
-}
-
-void draw_radar() {
-  fill(kEyesW, kBarH, W - kEyesW, H - kBarH, BG);
-  // Wedge (±60°) with rings at 2, 4 and 6 m.
-  const int rr[3] = {53, 107, 160};
-  for (int y = kOy - 162; y <= kOy; ++y)
-    for (int x = kEyesW; x < W; ++x) {
-      int dx = x - kOx, dy = kOy - y;
-      if (dx * dx * 1000 > 3 * 1000 * dy * dy) continue;  // outside ±60° (tan²60° = 3)
-      int d2 = dx * dx + dy * dy;
-      if (d2 > 161 * 161) continue;
-      uint16_t c = WEDGE;
-      for (int k : rr)
-        if (d2 >= (k - 1) * (k - 1) && d2 <= k * k) c = RING;
-      g_fb[y * W + x] = c;
-    }
-  text(kOx + 4, kOy - 53 - 2, "2m", 1, DIM);
-  text(kOx + 4, kOy - 107 - 2, "4m", 1, DIM);
-  text(kOx + 4, kOy - 160 - 2, "6m", 1, DIM);
-  disc(kOx, kOy, 5, GREY);
-  bool fresh = now_ms() - g_frame_at < 1500;
-  for (int i = 0; i < 3; ++i) {
-    const auto& t = g_frame.t[i];
-    char s[40];
-    if (fresh && t.present) {
-      int x = kOx + int(lateral(t) * kPxPerMm), y = kOy - int(t.y_mm * kPxPerMm);
-      disc(x, y, 8, kDot[i]);
-      snprintf(s, sizeof s, "%d  %+.1fm side  %.1fm out", i + 1, lateral(t) / 1000.0f,
-               t.y_mm / 1000.0f);
-      text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, kDot[i]);
-    } else {
-      snprintf(s, sizeof s, "%d  -", i + 1);
-      text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, GREY);
-    }
-  }
-}
-
-// ---------------------------------------------------------------- serial commands
-char g_line[48];
-int g_line_n = 0;
-bool g_redraw_all = false;
-
-void command(char* s) {
-  int a, b, c;
-  if (sscanf(s, "inv %d", &a) == 1) g_invert = a != 0;
-  else if (sscanf(s, "mad %x", &a) == 1) g_madctl = uint8_t(a);
-  else if (sscanf(s, "tmap %d %d %d", &a, &b, &c) == 3) { g_tswap = a; g_tfx = b; g_tfy = c; }
-  else if (strcmp(s, "mirror") == 0) g_mirror = !g_mirror;
-  else if (strcmp(s, "mute") == 0) g_mute = !g_mute;
-  else if (strcmp(s, "scan") == 0) touch_scan();
-  else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
-  else if (strcmp(s, "pattern") == 0) { lcd_apply_orientation(); test_pattern(); sleep_ms(3000); }
-  else {
-    printf("commands: inv 0|1, mad <hex>, tmap <swap> <flipx> <flipy>, mirror, mute, scan, probe, pattern\n");
+  tcp_pcb* listener = tcp_listen_with_backlog(pcb, 1);
+  if (!listener) {
+    tcp_close(pcb);
     return;
   }
-  lcd_apply_orientation();
-  g_redraw_all = true;
-  printf("ok: mad=%02x inv=%d tmap=%d %d %d mirror=%d mute=%d\n", g_madctl, g_invert, g_tswap, g_tfx,
-         g_tfy, g_mirror, g_mute);
+  tcp_accept(listener, on_accept);
 }
 
-void serial_poll() {
-  int ch;
-  while ((ch = getchar_timeout_us(0)) != PICO_ERROR_TIMEOUT) {
-    if (ch == '\r' || ch == '\n') {
-      if (g_line_n) {
-        g_line[g_line_n] = 0;
-        command(g_line);
-        g_line_n = 0;
-      }
-    } else if (g_line_n < int(sizeof g_line) - 1) {
-      g_line[g_line_n++] = char(ch);
-    }
+void net_reply(const char* reply) {
+  if (!g_client) return;
+  size_t n = std::strlen(reply);
+  if (tcp_sndbuf(g_client) < n + 2) return;  // client is not reading; it will time out
+  tcp_write(g_client, reply, n, TCP_WRITE_FLAG_COPY | TCP_WRITE_FLAG_MORE);
+  tcp_write(g_client, "\r\n", 2, TCP_WRITE_FLAG_COPY);
+  tcp_output(g_client);
+}
+
+void mdns_txt(struct mdns_service* service, void*) {
+  mdns_resp_add_service_txtitem(service, "v=3", 3);
+}
+
+void mdns_start() {
+  mdns_resp_init();
+  mdns_resp_add_netif(sta_netif(), "rma");
+  mdns_resp_add_service(sta_netif(), "Robot Meeting Alert", "_rma", DNSSD_PROTO_TCP, kPort, mdns_txt,
+                        nullptr);
+}
+
+rma3::WifiLink link_status() {
+  switch (cyw43_tcpip_link_status(&cyw43_state, CYW43_ITF_STA)) {
+    case CYW43_LINK_UP: return rma3::WifiLink::Up;
+    case CYW43_LINK_JOIN:
+    case CYW43_LINK_NOIP: return rma3::WifiLink::Joining;
+    case CYW43_LINK_FAIL:
+    case CYW43_LINK_NONET:
+    case CYW43_LINK_BADAUTH: return rma3::WifiLink::Failed;
+    default: return rma3::WifiLink::Down;
   }
+}
+
+void join() {
+  cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+  const rma3::WifiCreds& c = g_record.creds;
+  bool open = c.pass[0] == '\0';
+  cyw43_arch_wifi_connect_async(c.ssid, open ? nullptr : c.pass,
+                                open ? CYW43_AUTH_OPEN : CYW43_AUTH_WPA2_MIXED_PSK);
+}
+
+// Onboard LED: off = no Wi-Fi settings, blinking = joining, solid = connected.
+void status_led(uint32_t t) {
+  static int last = -1;
+  int on = 0;
+  switch (g_sup.status()) {
+    case rma3::kNetUp: on = 1; break;
+    case rma3::kNetJoining:
+    case rma3::kNetFailed: on = (t / 250) % 2; break;
+    default: on = 0;
+  }
+  if (on != last) {
+    cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, on);
+    last = on;
+  }
+}
+
+void net_service(uint32_t t) {
+  if (!g_wifi_ok) return;
+  cyw43_arch_poll();
+  // Five seconds to prove the pairing key, or the connection is closed.
+  if (g_client && !g_dev.net_authed() && t - g_client_since > 5000) drop_client();
+  if (g_sup.tick(t, link_status())) join();
+  if (g_sup.take_came_up()) mdns_resp_restart(sta_netif());
+  static rma3::NetStatus last = rma3::kNetNone;
+  static uint32_t last_ip = 0;
+  uint32_t ip = netif_ip4_addr(sta_netif())->addr;
+  if (g_sup.status() != last || ip != last_ip) {
+    last = g_sup.status();
+    last_ip = ip;
+    g_dev.set_net(last, last == rma3::kNetUp ? ip4addr_ntoa(netif_ip4_addr(sta_netif())) : "-");
+  }
+  status_led(t);
+}
+
+// ---------------------------------------------------------------- flash
+
+const uint8_t* flash_record() {
+  return reinterpret_cast<const uint8_t*>(XIP_BASE + kFlashOffset);
+}
+
+struct FlashJob {
+  uint8_t page[rma3::kWifiRecordSize];
+};
+
+void flash_job(void* arg) {
+  auto* job = static_cast<FlashJob*>(arg);
+  flash_range_erase(kFlashOffset, FLASH_SECTOR_SIZE);
+  flash_range_program(kFlashOffset, job->page, sizeof job->page);
+}
+
+// Only ever reached from USB-only commands: WIFIGO, WIFICLR and KEY.
+void handle_flash_actions() {
+  rma3::StoredRecord next = g_record;
+  rma3::WifiCreds c;
+  rma3::WifiAction a = g_dev.take_wifi_action(&c);
+  bool wifi_changed = a != rma3::WifiAction::None;
+  if (a == rma3::WifiAction::Save) {
+    next.creds = c;
+    next.has_creds = true;
+  } else if (a == rma3::WifiAction::Clear) {
+    next.creds = rma3::WifiCreds{};
+    next.has_creds = false;
+  }
+  uint8_t key[16];
+  bool key_changed = g_dev.take_new_key(key);
+  if (key_changed) {
+    std::memcpy(next.key, key, sizeof key);
+    next.has_key = true;
+  }
+  if (!wifi_changed && !key_changed) return;
+
+  FlashJob job{};
+  rma3::encode_record(next, job.page);
+  buzzer_set(rma3::Tone{});      // the coil must not sit on a held pin
+  watchdog_enable(2000, true);   // a sector erase can take up to ~400 ms
+  int rc = flash_safe_execute(flash_job, &job, 100);
+  watchdog_enable(500, true);
+  g_tone = rma3::Tone{};
+  if (rc != PICO_OK) return;
+  g_record = next;
+  if (wifi_changed) {
+    if (!g_record.has_creds && g_wifi_ok) cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+    g_sup.set_have_creds(g_record.has_creds, now_ms());
+  }
+}
+
+// ---------------------------------------------------------------- loop
+
+void service() {
+  uint32_t t = now_ms();
+  net_service(t);
+  g_dev.tick(t, stdio_usb_connected() || g_client != nullptr);
+  apply_outputs();
+  watchdog_update();
 }
 
 }  // namespace
 
 int main() {
-  buzzer_init();  // first: the buzzer pin must never float high
+  // Buzzer pin low before anything else so the coil never sees DC.
+  gpio_init(pins::kBuzzer);
+  gpio_put(pins::kBuzzer, false);
+  gpio_set_dir(pins::kBuzzer, GPIO_OUT);
+
   led_init();
-  led_set(0, 0, 12000);
+  buzzer_init();
   stdio_init_all();
-  backlight_init(85);
-  lcd_init();
-  test_pattern();
-  touch_init();
-  radar_init();
-  sleep_ms(1500);  // give USB serial time to attach before the scan prints
-  printf("\ndesk buddy bring-up %s\n", RMA_FW_VERSION);
-  touch_scan();
-  sleep_ms(1500);
-  play({{880, 90}, {1320, 90}, {1760, 140}});
+  g_record = rma3::decode_record(flash_record());
+  g_dev.set_key(g_record.has_key ? g_record.key : nullptr);
 
-  bool was_down = false, ring_shown = false;
-  int tx = 0, ty = 0;
-  uint32_t ring_until = 0, next_frame = 0, next_bar = 0, next_log = 0, frames_last = 0;
-  g_redraw_all = true;
+  // Starting the Wi-Fi chip blocks for a while, so it happens before the
+  // watchdog is armed, and always (so WIFIGO never starts it inside the loop).
+  if (cyw43_arch_init_with_country(CYW43_COUNTRY_CANADA) == 0) {
+    g_wifi_ok = true;
+    cyw43_arch_enable_sta_mode();
+    server_start();
+    mdns_start();
+    g_sup.set_have_creds(g_record.has_creds, now_ms());
+  }
+  buddy::init();
+  watchdog_enable(500, true);  // a hung firmware resets, which releases the buzzer
 
-  while (true) {
+  char reply[rma3::Device::kMaxReply];
+  uint32_t next_knob = 0;
+  for (;;) {
     uint32_t t = now_ms();
-    sound_tick(t);
-    serial_poll();
-    bool radar_new = radar_poll();
-
-    int sx, sy, rx, ry;
-    bool down = touch_read(sx, sy, rx, ry);
-    if (down) {
-      tx = sx;
-      ty = sy;
-      ring_until = t + 600;
-      if (!was_down) {
-        ++g_touches;
-        play({{2200, 35}});
-        printf("touch raw=(%d,%d) screen=(%d,%d)\n", rx, ry, sx, sy);
+    if (static_cast<int32_t>(t - next_knob) >= 0) {
+      g_dev.knob_sample(kFixedKnobRaw);
+      next_knob = t + 10;
+    }
+    service();
+    {
+      // The screen bar shows the light's colour (undo the LED's red balance).
+      uint32_t r = (g_led[0] >> 8) * 255u / rma3::Device::kDefaultBalance[0];
+      uint8_t g = g_led[1] >> 8, b = g_led[2] >> 8;
+      if (buddy::tick(now_ms(), r > 255 ? 255 : uint8_t(r), g, b)) g_chirp_until = now_ms() + 35;
+    }
+    for (int n = 0; n < 128; ++n) {  // bounded USB drain per iteration
+      int c = getchar_timeout_us(0);
+      if (c == PICO_ERROR_TIMEOUT) break;
+      // "!..." lines are desk-buddy debug commands; everything else is protocol v3.
+      static char dbg[48];
+      static int dbg_n = -1;  // -1 = not in a "!" line
+      static bool line_start = true;
+      if (line_start && c == '!') {
+        dbg_n = 0;
+        line_start = false;
+        continue;
+      }
+      if (dbg_n >= 0) {
+        if (c == '\r' || c == '\n') {
+          dbg[dbg_n] = 0;
+          buddy::command(dbg);
+          dbg_n = -1;
+          line_start = true;
+        } else if (dbg_n < int(sizeof dbg) - 1) {
+          dbg[dbg_n++] = static_cast<char>(c);
+        }
+        continue;
+      }
+      line_start = (c == '\r' || c == '\n');
+      if (g_dev.feed(rma3::Source::Usb, static_cast<char>(c), now_ms(), reply)) {
+        service();
+        std::printf("%s\n", reply);  // may block up to 20 ms
+        service();
       }
     }
-    was_down = down;
-
-    if (t >= next_bar) {
-      next_bar = t + 1000;
-      g_fps = g_parser.frames() - frames_last;
-      frames_last = g_parser.frames();
+    for (int n = 0; n < 256 && g_rx_len > 0; ++n) {  // bounded network drain
+      char c = static_cast<char>(g_rx[g_rx_head]);
+      g_rx_head = (g_rx_head + 1) % sizeof g_rx;
+      --g_rx_len;
+      if (g_dev.feed(rma3::Source::Net, c, now_ms(), reply)) net_reply(reply);
     }
-    int n = people();
-    if (n) led_set(0, 30000, 0);
-    else led_set(0, 0, 6000);
-
-    if (t >= next_frame) {
-      next_frame = t + 40;
-      draw_bar();
-      draw_eyes(t);
-      draw_radar();
-      bool ring_now = t < ring_until;
-      if (ring_now) {
-        ring(tx, ty, 26, 20, YELLOW);
-        disc(tx, ty, 4, YELLOW);
-      }
-      if (g_redraw_all || ring_now || ring_shown) {
-        push(0, 0, W, H);
-        g_redraw_all = false;
-      } else {
-        push(0, 60, kEyesW, H - 60);
-        if (radar_new) push(kEyesW, kBarH, W - kEyesW, H - kBarH);
-        if (t + 40 >= next_bar) push(0, 0, W, kBarH);
-      }
-      ring_shown = ring_now;
-    }
-
-    if (t >= next_log) {
-      next_log = t + 2000;
-      printf("radar %lu/s bytes=%lu dropped=%lu over=%lu | touch 0x%02x taps=%lu | ",
-             (unsigned long)g_fps, (unsigned long)g_rx_bytes, (unsigned long)g_parser.dropped_bytes(),
-             (unsigned long)g_rx_over, g_touch_addr < 0 ? 0 : g_touch_addr, (unsigned long)g_touches);
-      for (int i = 0; i < 3; ++i) {
-        const auto& tg = g_frame.t[i];
-        if (tg.present && t - g_frame_at < 1500) printf("%d:(%d,%d) ", i + 1, tg.x_mm, tg.y_mm);
-      }
-      printf("\n");
-    }
+    handle_flash_actions();
+    sleep_us(500);
   }
 }
