@@ -290,9 +290,15 @@ void radar_probe() {
     bool v[2] = {gpio_get(pins::kRadarTx), gpio_get(pins::kRadarRx)};
     for (int i = 0; i < 2; ++i)
       if (v[i] != last[i]) { ++edges[i]; last[i] = v[i]; }
+    watchdog_update();  // 500 ms here would otherwise trip the 500 ms watchdog
   }
   printf("probe: GP8 idle=%d edges=%lu | GP9 idle=%d edges=%lu\n", idle[0], (unsigned long)edges[0],
          idle[1], (unsigned long)edges[1]);
+  // A line that follows a pull-down is floating: nothing is driving it.
+  for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_pull_down(p);
+  sleep_ms(5);
+  printf("probe: with pull-down GP8=%d GP9=%d (0 = floating, 1 = driven high)\n",
+         gpio_get(pins::kRadarTx), gpio_get(pins::kRadarRx));
   for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_disable_pulls(p);
   gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
   gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
@@ -635,6 +641,26 @@ void command(const char* s) {
   else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
   else if (strcmp(s, "scan") == 0) { touch_scan(); return; }
   else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
+  else if (strcmp(s, "rpower") == 0) {
+    // Stop the Pico's TX line from feeding the radar through its RX pin, then see whether
+    // the radar's TX stays high. If it drops, the radar had no real 5 V supply.
+    uart_set_irq_enables(uart1, false, false);
+    for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) {
+      gpio_init(p);
+      gpio_set_dir(p, GPIO_IN);
+      gpio_pull_down(p);
+    }
+    for (int i = 0; i < 6; ++i) {
+      for (int ms = 0; ms < 200; ms += 50) { sleep_ms(50); watchdog_update(); }
+      printf("rpower %d ms: GP8=%d GP9=%d\n", (i + 1) * 200, gpio_get(pins::kRadarTx),
+             gpio_get(pins::kRadarRx));
+    }
+    for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_disable_pulls(p);
+    gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
+    gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
+    uart_set_irq_enables(uart1, true, false);
+    return;
+  }
   else if (sscanf(s, "bl %d", &a) == 1) {  // 0 = off, 100 = steady on (no PWM), else PWM %
     if (a <= 0 || a >= 100) {
       gpio_init(pins::kLcdBl);
