@@ -359,7 +359,6 @@ void test_pattern(bool reverse = false) {
 constexpr int kBarH = 26;
 constexpr int kEyesW = 200;
 constexpr int kOx = 340, kOy = 308;  // radar position on screen
-constexpr float kPxPerMm = 160.0f / 6000.0f;
 
 uint32_t g_fps = 0;  // radar frames in the last second
 
@@ -425,9 +424,25 @@ void draw_eyes(uint32_t t) {
        strlen(s) > 12 ? 1 : 2, WHITE);
 }
 
+// Radar view scale: tap the radar side of the screen to cycle 1.5 m / 3 m / 6 m.
+constexpr int kRangeMm[3] = {1500, 3000, 6000};
+int g_range = 0;
+// Short trail per target: the last few dot positions in screen pixels.
+constexpr int kTrail = 16;
+int16_t g_trail_x[3][kTrail], g_trail_y[3][kTrail];
+int g_trail_n[3] = {}, g_trail_head[3] = {};
+uint32_t g_trail_at = 0;
+
+uint16_t dim(uint16_t c, int num, int den) {  // scale a colour toward black
+  int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
+  return uint16_t(((r * num / den) << 11) | ((g * num / den) << 5) | (b * num / den));
+}
+
 void draw_radar() {
   fill(kEyesW, kBarH, W - kEyesW, H - kBarH, BG);
-  // Wedge (±60°) with rings at 2, 4 and 6 m.
+  const int range = kRangeMm[g_range];
+  const float px_per_mm = 160.0f / range;
+  // Wedge (±60°) with rings at a third, two thirds and full range.
   const int rr[3] = {53, 107, 160};
   for (int y = kOy - 162; y <= kOy; ++y)
     for (int x = kEyesW; x < W; ++x) {
@@ -440,21 +455,39 @@ void draw_radar() {
         if (d2 >= (k - 1) * (k - 1) && d2 <= k * k) c = RING;
       g_fb[y * W + x] = c;
     }
-  text(kOx + 4, kOy - 53 - 2, "2m", 1, DIM);
-  text(kOx + 4, kOy - 107 - 2, "4m", 1, DIM);
-  text(kOx + 4, kOy - 160 - 2, "6m", 1, DIM);
-  disc(kOx, kOy, 5, GREY);
+  for (int k = 0; k < 3; ++k) {
+    char lbl[8];
+    snprintf(lbl, sizeof lbl, "%.1fm", range * (k + 1) / 3000.0f);
+    text(kOx + 4, kOy - rr[k] - 2, lbl, 1, DIM);
+  }
+  text(W - 92, H - 12, "tap to zoom", 1, DIM);
+  disc(kOx, kOy, 4, GREY);
+
   bool fresh = now_ms() - g_frame_at < 1500;
+  bool add = g_frame_at != g_trail_at;  // a new radar frame since the last trail point
+  g_trail_at = g_frame_at;
   for (int i = 0; i < 3; ++i) {
     const auto& t = g_frame.t[i];
     char s[40];
     if (fresh && t.present) {
-      int x = kOx + int(lateral(t) * kPxPerMm), y = kOy - int(t.y_mm * kPxPerMm);
-      disc(x, y, 8, kDot[i]);
+      int x = kOx + int(lateral(t) * px_per_mm), y = kOy - int(t.y_mm * px_per_mm);
+      if (add) {
+        g_trail_x[i][g_trail_head[i]] = int16_t(x);
+        g_trail_y[i][g_trail_head[i]] = int16_t(y);
+        g_trail_head[i] = (g_trail_head[i] + 1) % kTrail;
+        if (g_trail_n[i] < kTrail) ++g_trail_n[i];
+      }
+      for (int k = 0; k < g_trail_n[i]; ++k) {  // oldest first, fading in
+        int idx = (g_trail_head[i] - g_trail_n[i] + k + kTrail) % kTrail;
+        int tx = g_trail_x[i][idx], ty = g_trail_y[i][idx];
+        if (tx > kEyesW + 3 && ty > kBarH + 3) disc(tx, ty, 2, dim(kDot[i], k + 1, kTrail + 2));
+      }
+      if (x > kEyesW + 8 && y > kBarH + 8) disc(x, y, 8, kDot[i]);
       snprintf(s, sizeof s, "%d  %+.1fm side  %.1fm out", i + 1, lateral(t) / 1000.0f,
                t.y_mm / 1000.0f);
       text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, kDot[i]);
     } else {
+      g_trail_n[i] = 0;
       snprintf(s, sizeof s, "%d  -", i + 1);
       text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, GREY);
     }
@@ -570,6 +603,10 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       ++g_touches;
       tapped = true;
       printf("tap raw=(%d,%d) screen=(%d,%d)\n", rx, ry, sx, sy);
+      if (g_cal_step < 0 && sx >= kEyesW && sy >= kBarH) {
+        g_range = (g_range + 1) % 3;
+        for (int& n : g_trail_n) n = 0;
+      }
     }
   }
   if (g_cal_step >= 0) {
