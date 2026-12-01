@@ -309,13 +309,18 @@ rma4::Ld2450Parser g_parser;
 rma4::RadarFrame g_frame;
 uint32_t g_frame_at = 0, g_seen_at = 0;
 
+uint8_t g_win[30], g_raw_pending[30];  // rolling window of the last 30 bytes
+
 bool radar_poll() {
   bool got = false;
   while (g_rx_tail != g_rx_head) {
     uint8_t b = g_rxbuf[g_rx_tail];
     g_rx_tail = (g_rx_tail + 1) % kRxSize;
     rma4::RadarFrame f;
+    memmove(g_win, g_win + 1, sizeof g_win - 1);
+    g_win[sizeof g_win - 1] = b;
     if (g_parser.feed(b, f)) {
+      memcpy(g_raw_pending, g_win, sizeof g_win);
       g_frame = f;
       g_frame_at = now_ms();
       got = true;
@@ -358,7 +363,6 @@ void test_pattern(bool reverse = false) {
 
 constexpr int kBarH = 26;
 constexpr int kEyesW = 200;
-constexpr int kOx = 340, kOy = 308;  // radar position on screen
 
 uint32_t g_fps = 0;  // radar frames in the last second
 
@@ -424,72 +428,314 @@ void draw_eyes(uint32_t t) {
        strlen(s) > 12 ? 1 : 2, WHITE);
 }
 
-// Radar view scale: tap the radar side of the screen to cycle 1.5 m / 3 m / 6 m.
+// ---------------------------------------------------------------- views
+// A sidebar on the right picks what fills the rest of the screen.
+constexpr int kSideW = 48, kCW = W - kSideW;  // content width
+constexpr int kBtnH = (H - kBarH) / 6;
+enum Mode { FACE, BIG, HEAT, GRAPH, RAW, SETTINGS, kModes };
+int g_mode = FACE;
+bool g_radar_dirty = true;  // a radar frame arrived since the last redraw
+
+// Radar scale: tap a radar view to cycle 1.5 m / 3 m / 6 m.
 constexpr int kRangeMm[3] = {1500, 3000, 6000};
 int g_range = 0;
-// Short trail per target: the last few dot positions in screen pixels.
-constexpr int kTrail = 16;
-int16_t g_trail_x[3][kTrail], g_trail_y[3][kTrail];
-int g_trail_n[3] = {}, g_trail_head[3] = {};
-uint32_t g_trail_at = 0;
+
+struct Scope { int ox, oy, r; };  // radar position on screen, full-range radius in px
+constexpr Scope kMini{316, 312, 128};
+constexpr Scope kBig{kCW / 2, 314, 240};
+
+void to_px(const Scope& s, float side_mm, float out_mm, int& x, int& y) {
+  float k = float(s.r) / kRangeMm[g_range];
+  x = s.ox + int(side_mm * k);
+  y = s.oy - int(out_mm * k);
+}
 
 uint16_t dim(uint16_t c, int num, int den) {  // scale a colour toward black
   int r = (c >> 11) & 31, g = (c >> 5) & 63, b = c & 31;
   return uint16_t(((r * num / den) << 11) | ((g * num / den) << 5) | (b * num / den));
 }
 
-void draw_radar() {
-  fill(kEyesW, kBarH, W - kEyesW, H - kBarH, BG);
-  const int range = kRangeMm[g_range];
-  const float px_per_mm = 160.0f / range;
-  // Wedge (±60°) with rings at a third, two thirds and full range.
-  const int rr[3] = {53, 107, 160};
-  for (int y = kOy - 162; y <= kOy; ++y)
-    for (int x = kEyesW; x < W; ++x) {
-      int dx = x - kOx, dy = kOy - y;
-      if (dx * dx * 1000 > 3 * 1000 * dy * dy) continue;  // outside ±60° (tan²60° = 3)
-      int d2 = dx * dx + dy * dy;
-      if (d2 > 161 * 161) continue;
-      uint16_t c = WEDGE;
-      for (int k : rr)
-        if (d2 >= (k - 1) * (k - 1) && d2 <= k * k) c = RING;
-      g_fb[y * W + x] = c;
+uint16_t heat_colour(float v) {  // 0..1: dark blue, blue, green, yellow, red
+  v = v < 0 ? 0 : (v > 1 ? 1 : v);
+  auto mix = [](int a, int b, float f) { return uint8_t(a + (b - a) * f); };
+  if (v < 0.25f) { float f = v / 0.25f; return rgb(0, 0, mix(40, 255, f)); }
+  if (v < 0.5f) { float f = (v - 0.25f) / 0.25f; return rgb(0, mix(0, 220, f), mix(255, 0, f)); }
+  if (v < 0.75f) { float f = (v - 0.5f) / 0.25f; return rgb(mix(0, 255, f), mix(220, 230, f), 0); }
+  float f = (v - 0.75f) / 0.25f;
+  return rgb(255, mix(230, 0, f), 0);
+}
+
+void line(int x0, int y0, int x1, int y1, uint16_t c) {
+  int dx = x1 > x0 ? x1 - x0 : x0 - x1, sx = x0 < x1 ? 1 : -1;
+  int dy = -(y1 > y0 ? y1 - y0 : y0 - y1), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+  for (;;) {
+    if (x0 >= 0 && x0 < W && y0 >= 0 && y0 < H) g_fb[y0 * W + x0] = c;
+    if (x0 == x1 && y0 == y1) break;
+    int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+// History, recorded on every radar frame whatever is on screen.
+constexpr int kTrail = 20;
+struct Trail { int16_t x[kTrail], y[kTrail]; int n = 0, head = 0; };
+Trail g_trail[3];  // lateral / out in mm
+constexpr int kHist = 380;  // graph samples, about 30 s
+constexpr int16_t kNone = INT16_MIN;
+int16_t g_hs[3][kHist], g_ho[3][kHist];
+int g_hh = 0;
+constexpr int kCell = 8, kHx = kCW / kCell, kHy = (H - kBarH) / kCell;
+float g_heat[kHy][kHx];
+
+void heat_add(int cx, int cy, float v) {
+  if (cx >= 0 && cx < kHx && cy >= 0 && cy < kHy) g_heat[cy][cx] += v;
+}
+
+void record_frame() {
+  for (int i = 0; i < 3; ++i) {
+    const auto& t = g_frame.t[i];
+    Trail& tr = g_trail[i];
+    if (t.present) {
+      int16_t side = int16_t(lateral(t));
+      tr.x[tr.head] = side;
+      tr.y[tr.head] = t.y_mm;
+      tr.head = (tr.head + 1) % kTrail;
+      if (tr.n < kTrail) ++tr.n;
+      g_hs[i][g_hh] = side;
+      g_ho[i][g_hh] = t.y_mm;
+      int x, y;
+      to_px(kBig, side, t.y_mm, x, y);
+      int cx = x / kCell, cy = (y - kBarH) / kCell;
+      heat_add(cx, cy, 1.0f);
+      heat_add(cx - 1, cy, 0.4f), heat_add(cx + 1, cy, 0.4f);
+      heat_add(cx, cy - 1, 0.4f), heat_add(cx, cy + 1, 0.4f);
+    } else {
+      tr.n = 0;
+      g_hs[i][g_hh] = g_ho[i][g_hh] = kNone;
     }
+  }
+  g_hh = (g_hh + 1) % kHist;
+  g_radar_dirty = true;
+}
+
+// Background, wedge (±60°) and range rings. With fill = false only the rings are drawn.
+void draw_scope(const Scope& s, int x0, int w, bool fill_wedge = true) {
+  if (fill_wedge) fill(x0, kBarH, w, H - kBarH, BG);
+  const int rr[3] = {s.r / 3, 2 * s.r / 3, s.r};
+  for (int y = s.oy - s.r - 1; y <= s.oy && y < H; ++y) {
+    if (y < kBarH) continue;
+    for (int x = x0; x < x0 + w; ++x) {
+      int dx = x - s.ox, dy = s.oy - y;
+      if (dx * dx > 3 * dy * dy) continue;  // outside ±60° (tan²60° = 3)
+      int d2 = dx * dx + dy * dy;
+      if (d2 > (s.r + 1) * (s.r + 1)) continue;
+      bool on_ring = false;
+      for (int k : rr) on_ring |= d2 >= (k - 1) * (k - 1) && d2 <= k * k;
+      if (on_ring) g_fb[y * W + x] = RING;
+      else if (fill_wedge) g_fb[y * W + x] = WEDGE;
+    }
+  }
   for (int k = 0; k < 3; ++k) {
     char lbl[8];
-    snprintf(lbl, sizeof lbl, "%.1fm", range * (k + 1) / 3000.0f);
-    text(kOx + 4, kOy - rr[k] - 2, lbl, 1, DIM);
+    snprintf(lbl, sizeof lbl, "%.1fm", kRangeMm[g_range] * (k + 1) / 3000.0f);
+    text(s.ox + 4, s.oy - rr[k] - 10, lbl, 1, DIM);
   }
-  text(W - 92, H - 12, "tap to zoom", 1, DIM);
-  disc(kOx, kOy, 4, GREY);
+  text(x0 + w - 92, H - 12, "tap to zoom", 1, DIM);
+  disc(s.ox, s.oy, 4, GREY);
+}
 
+// Trails, dots and a text line per target. Big adds a "how sure" bubble and a motion arrow.
+void draw_targets(const Scope& s, int x0, int w, bool big) {
   bool fresh = now_ms() - g_frame_at < 1500;
-  bool add = g_frame_at != g_trail_at;  // a new radar frame since the last trail point
-  g_trail_at = g_frame_at;
+  auto inside = [&](int x, int y, int m) {
+    return x >= x0 + m && x < x0 + w - m && y >= kBarH + m && y < H - m;
+  };
+  for (int i = 0; i < 3; ++i) {
+    const auto& t = g_frame.t[i];
+    char str[48];
+    if (!(fresh && t.present)) {
+      snprintf(str, sizeof str, "%d  -", i + 1);
+      text(x0 + 8, kBarH + 8 + i * 14, str, 1, GREY);
+      continue;
+    }
+    const Trail& tr = g_trail[i];
+    int px[kTrail], py[kTrail];
+    for (int k = 0; k < tr.n; ++k) {  // oldest first, fading in
+      int idx = (tr.head - tr.n + k + kTrail) % kTrail;
+      to_px(s, tr.x[idx], tr.y[idx], px[k], py[k]);
+      if (inside(px[k], py[k], 4)) disc(px[k], py[k], big ? 3 : 2, dim(kDot[i], k + 1, tr.n + 2));
+    }
+    int x, y;
+    to_px(s, lateral(t), t.y_mm, x, y);
+    if (big) {
+      float k = float(s.r) / kRangeMm[g_range];
+      int rb = int(t.resolution_mm * k);
+      rb = rb < 14 ? 14 : (rb > 70 ? 70 : rb);
+      if (inside(x, y, rb)) ring(x, y, rb, rb - 2, dim(kDot[i], 1, 2));
+      if (tr.n >= 6) {  // where it is heading: the last few positions, stretched out
+        int ex = x + (px[tr.n - 1] - px[tr.n - 6]) * 3, ey = y + (py[tr.n - 1] - py[tr.n - 6]) * 3;
+        if (inside(ex, ey, 4) && (ex != x || ey != y)) {
+          line(x, y, ex, ey, WHITE);
+          line(x + 1, y, ex + 1, ey, WHITE);
+          disc(ex, ey, 3, WHITE);
+        }
+      }
+      snprintf(str, sizeof str, "%d  %+.2fm side  %.2fm out  %+dcm/s", i + 1,
+               lateral(t) / 1000.0f, t.y_mm / 1000.0f, t.speed_cms);
+    } else {
+      snprintf(str, sizeof str, "%d  %+.1fm side  %.1fm out", i + 1, lateral(t) / 1000.0f,
+               t.y_mm / 1000.0f);
+    }
+    if (inside(x, y, big ? 10 : 8)) disc(x, y, big ? 10 : 8, kDot[i]);
+    text(x0 + 8, kBarH + 8 + i * 14, str, 1, kDot[i]);
+  }
+}
+
+void draw_heat() {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  float mx = 0;
+  for (auto& row : g_heat)
+    for (float v : row) mx = v > mx ? v : mx;
+  if (mx > 0)
+    for (int cy = 0; cy < kHy; ++cy)
+      for (int cx = 0; cx < kHx; ++cx) {
+        float v = g_heat[cy][cx] / mx;
+        if (v < 0.03f) continue;
+        fill(cx * kCell, kBarH + cy * kCell, kCell, kCell, heat_colour(v));
+      }
+  draw_scope(kBig, 0, kCW, false);
+  bool fresh = now_ms() - g_frame_at < 1500;
+  for (int i = 0; i < 3; ++i) {  // where they are right now: a white ring
+    const auto& t = g_frame.t[i];
+    if (!(fresh && t.present)) continue;
+    int x, y;
+    to_px(kBig, lateral(t), t.y_mm, x, y);
+    if (x > 10 && x < kCW - 10 && y > kBarH + 10) ring(x, y, 8, 6, WHITE);
+  }
+  text(8, kBarH + 8, "WHERE PEOPLE HAVE BEEN", 1, WHITE);
+  text(8, kBarH + 20, "fades over a few minutes", 1, DIM);
+}
+
+void draw_graph() {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  struct Panel { const char* title; int16_t (*d)[kHist]; int y0; };
+  const Panel panels[2] = {{"SIDE TO SIDE  (up = right)", g_hs, kBarH + 4},
+                           {"DISTANCE  (up = farther)", g_ho, kBarH + 150}};
+  constexpr int px0 = 44, ph = 136;
+  for (const auto& p : panels) {
+    fill(px0, p.y0, kHist, ph, rgb(22, 28, 44));
+    int lo = INT16_MAX, hi = INT16_MIN;
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < kHist; ++j)
+        if (p.d[i][j] != kNone) lo = p.d[i][j] < lo ? p.d[i][j] : lo, hi = p.d[i][j] > hi ? p.d[i][j] : hi;
+    if (lo > hi) lo = 0, hi = 1000;
+    if (hi - lo < 300) { int mid = (lo + hi) / 2; lo = mid - 150; hi = mid + 150; }
+    int pad = (hi - lo) / 10;
+    lo -= pad, hi += pad;
+    auto ypix = [&](int v) { return p.y0 + ph - 1 - (v - lo) * (ph - 1) / (hi - lo); };
+    if (p.d == g_hs && lo < 0 && hi > 0) fill(px0, ypix(0), kHist, 1, GREY);  // centre line
+    char s[12];
+    snprintf(s, sizeof s, "%.2f", hi / 1000.0f);
+    text(0, p.y0, s, 1, DIM);
+    snprintf(s, sizeof s, "%.2f", lo / 1000.0f);
+    text(0, p.y0 + ph - 8, s, 1, DIM);
+    text(px0 + 4, p.y0 + 4, p.title, 1, WHITE);
+    for (int i = 0; i < 3; ++i) {
+      int lx = -1, ly = 0;
+      for (int j = 0; j < kHist; ++j) {  // oldest on the left
+        int16_t v = p.d[i][(g_hh + j) % kHist];
+        if (v == kNone) { lx = -1; continue; }
+        int x = px0 + j, y = ypix(v);
+        if (lx >= 0) {
+          line(lx, ly, x, y, kDot[i]);
+          line(lx, ly + 1, x, y + 1, kDot[i]);
+        }
+        lx = x, ly = y;
+      }
+    }
+  }
+  text(px0, H - 10, "metres, last 30 seconds", 1, DIM);
+}
+
+uint8_t g_raw[30];  // the last complete radar message, byte for byte
+
+void draw_raw() {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  text(8, kBarH + 6, "WHAT THE RADAR SENDS", 2, WHITE);
+  text(8, kBarH + 30, "#  SIDE   OUT SPEED  RES", 2, DIM);
+  bool fresh = now_ms() - g_frame_at < 1500;
   for (int i = 0; i < 3; ++i) {
     const auto& t = g_frame.t[i];
     char s[40];
-    if (fresh && t.present) {
-      int x = kOx + int(lateral(t) * px_per_mm), y = kOy - int(t.y_mm * px_per_mm);
-      if (add) {
-        g_trail_x[i][g_trail_head[i]] = int16_t(x);
-        g_trail_y[i][g_trail_head[i]] = int16_t(y);
-        g_trail_head[i] = (g_trail_head[i] + 1) % kTrail;
-        if (g_trail_n[i] < kTrail) ++g_trail_n[i];
+    if (fresh && t.present)
+      snprintf(s, sizeof s, "%d %5d %5d %5d %4u", i + 1, t.x_mm, t.y_mm, t.speed_cms,
+               unsigned(t.resolution_mm));
+    else
+      snprintf(s, sizeof s, "%d     -     -     -    -", i + 1);
+    text(8, kBarH + 50 + i * 18, s, 2, fresh && t.present ? kDot[i] : GREY);
+  }
+  text(8, kBarH + 108, "side/out in mm, speed in cm per second", 1, DIM);
+  char s[64];
+  snprintf(s, sizeof s, "%lu messages/s   %lu total   %lu bad bytes", (unsigned long)g_fps,
+           (unsigned long)g_parser.frames(), (unsigned long)g_parser.dropped_bytes());
+  text(8, kBarH + 122, s, 1, WHITE);
+  text(8, kBarH + 142, "LAST MESSAGE, 30 BYTES:", 1, WHITE);
+  for (int b = 0; b < 30; ++b) {
+    uint16_t c = b < 4 || b >= 28 ? GREY : kDot[(b - 4) / 8];
+    char h[4];
+    snprintf(h, sizeof h, "%02X", g_raw[b]);
+    text(8 + (b % 8) * 48, kBarH + 158 + (b / 8) * 22, h, 2, c);
+  }
+  text(8, H - 12, "AA FF 03 00 = start   55 CC = end", 1, DIM);
+}
+
+void draw_gear(int cx, int cy, int r, uint16_t c, uint16_t hole) {
+  for (int k = 0; k < 8; ++k) {
+    float a = k * 3.14159f / 4;
+    disc(cx + int(std::cos(a) * r), cy + int(std::sin(a) * r), r / 3, c);
+  }
+  disc(cx, cy, r, c);
+  disc(cx, cy, r / 2, hole);
+}
+
+void draw_settings() {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  draw_gear(kCW / 2, 130, 40, DIM, BG);
+  text(kCW / 2 - 4 * 24, 200, "SETTINGS", 3, WHITE);
+  text(kCW / 2 - 11 * 8, 240, "coming soon", 2, DIM);
+}
+
+void draw_sidebar() {
+  fill(kCW, kBarH, kSideW, H - kBarH, rgb(10, 12, 20));
+  for (int i = 0; i < kModes; ++i) {
+    int y0 = kBarH + i * kBtnH, cx = kCW + kSideW / 2, cy = y0 + kBtnH / 2;
+    uint16_t bg = i == g_mode ? rgb(50, 70, 130) : rgb(26, 32, 50);
+    fill(kCW + 3, y0 + 3, kSideW - 6, kBtnH - 6, bg);
+    switch (i) {
+      case FACE:
+        disc(cx - 8, cy - 5, 5, WHITE), disc(cx + 8, cy - 5, 5, WHITE);
+        fill(cx - 8, cy + 8, 17, 2, WHITE);
+        break;
+      case BIG:
+        line(cx, cy + 14, cx - 15, cy - 12, RING), line(cx, cy + 14, cx + 15, cy - 12, RING);
+        line(cx - 15, cy - 12, cx + 15, cy - 12, RING);
+        disc(cx + 3, cy - 3, 4, kDot[0]);
+        break;
+      case HEAT:
+        for (int k = 0; k < 9; ++k)
+          fill(cx - 13 + (k % 3) * 9, cy - 13 + (k / 3) * 9, 8, 8, heat_colour((k * 5 % 9) / 8.0f));
+        break;
+      case GRAPH: {
+        const int zx[5] = {-16, -8, 0, 8, 16}, zy[5] = {8, -6, 4, -10, 0};
+        for (int k = 0; k < 4; ++k) {
+          line(cx + zx[k], cy + zy[k], cx + zx[k + 1], cy + zy[k + 1], kDot[1]);
+          line(cx + zx[k], cy + zy[k] + 1, cx + zx[k + 1], cy + zy[k + 1] + 1, kDot[1]);
+        }
+        break;
       }
-      for (int k = 0; k < g_trail_n[i]; ++k) {  // oldest first, fading in
-        int idx = (g_trail_head[i] - g_trail_n[i] + k + kTrail) % kTrail;
-        int tx = g_trail_x[i][idx], ty = g_trail_y[i][idx];
-        if (tx > kEyesW + 3 && ty > kBarH + 3) disc(tx, ty, 2, dim(kDot[i], k + 1, kTrail + 2));
-      }
-      if (x > kEyesW + 8 && y > kBarH + 8) disc(x, y, 8, kDot[i]);
-      snprintf(s, sizeof s, "%d  %+.1fm side  %.1fm out", i + 1, lateral(t) / 1000.0f,
-               t.y_mm / 1000.0f);
-      text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, kDot[i]);
-    } else {
-      g_trail_n[i] = 0;
-      snprintf(s, sizeof s, "%d  -", i + 1);
-      text(kEyesW + 8, kBarH + 8 + i * 14, s, 1, GREY);
+      case RAW: text(cx - 16, cy - 8, "01", 2, WHITE); break;
+      default: draw_gear(cx, cy, 11, DIM, bg); break;
     }
   }
 }
@@ -579,6 +825,8 @@ void init() {
   // Steady on, not PWM: at 85% PWM the touch chip reads back nothing but zeros.
   gpio_put(pins::kLcdBl, 1);
   touch_init();
+  for (auto& row : g_hs) for (int16_t& v : row) v = kNone;
+  for (auto& row : g_ho) for (int16_t& v : row) v = kNone;
   radar_init();
   sleep_ms(700);  // test pattern on screen for about a second
   touch_scan();
@@ -598,14 +846,22 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   if (down) {
     g_tx = sx;
     g_ty = sy;
-    g_ring_until = t + 600;
+    if (sx < kCW) g_ring_until = t + 600;  // no ring over the sidebar
     if (!g_was_down) {
       ++g_touches;
       tapped = true;
       printf("tap raw=(%d,%d) screen=(%d,%d)\n", rx, ry, sx, sy);
-      if (g_cal_step < 0 && sx >= kEyesW && sy >= kBarH) {
-        g_range = (g_range + 1) % 3;
-        for (int& n : g_trail_n) n = 0;
+      if (g_cal_step < 0 && sy >= kBarH) {
+        if (sx >= kCW) {  // sidebar button
+          int m = (sy - kBarH) / kBtnH;
+          g_mode = m < kModes ? m : kModes - 1;
+          g_redraw_all = true;
+        } else if ((g_mode == FACE && sx >= kEyesW) || g_mode == BIG || g_mode == HEAT) {
+          g_range = (g_range + 1) % 3;
+          for (auto& row : g_heat)
+            for (float& v : row) v = 0;
+          g_redraw_all = true;
+        }
       }
     }
   }
@@ -639,23 +895,56 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     g_fps = g_parser.frames() - g_frames_last;
     g_frames_last = g_parser.frames();
   }
+  if (radar_new) {
+    memcpy(g_raw, g_raw_pending, sizeof g_raw);
+    record_frame();
+  }
+  static uint32_t next_decay = 0;
+  if (t >= next_decay) {  // heat map fades: about half gone after 2 minutes
+    next_decay = t + 1000;
+    for (auto& row : g_heat)
+      for (float& v : row) v *= 0.994f;
+  }
+  // The face animates at 25 fps. Other views redraw when there is news, at most 10 times a
+  // second: a full content push takes about 70 ms.
+  const uint32_t interval = g_mode == FACE ? 40 : 100;
   if (t >= g_next_frame) {
-    g_next_frame = t + 40;
-    draw_bar();
-    draw_eyes(t);
-    draw_radar();
+    g_next_frame = t + interval;
     bool ring_now = t < g_ring_until;
+    bool content = g_redraw_all || ring_now || g_ring_shown ||
+                   (g_mode != SETTINGS && g_radar_dirty);
+    draw_bar();
+    if (g_redraw_all) draw_sidebar();
+    bool radar_dirty = g_radar_dirty;
+    g_radar_dirty = false;
+    switch (g_mode) {
+      case FACE:
+        draw_eyes(t);
+        draw_scope(kMini, kEyesW, kCW - kEyesW);
+        draw_targets(kMini, kEyesW, kCW - kEyesW, false);
+        break;
+      case BIG:
+        if (content) draw_scope(kBig, 0, kCW), draw_targets(kBig, 0, kCW, true);
+        break;
+      case HEAT: if (content) draw_heat(); break;
+      case GRAPH: if (content) draw_graph(); break;
+      case RAW: if (content) draw_raw(); break;
+      default: if (content) draw_settings(); break;
+    }
     if (ring_now) {
       ring(g_tx, g_ty, 26, 20, YELLOW);
       disc(g_tx, g_ty, 4, YELLOW);
     }
-    if (g_redraw_all || ring_now || g_ring_shown) {
+    if (g_redraw_all || (g_mode == FACE && (ring_now || g_ring_shown))) {
       push(0, 0, W, H);
       g_redraw_all = false;
-    } else {
+    } else if (g_mode == FACE) {
       push(0, 60, kEyesW, H - 60);
-      if (radar_new) push(kEyesW, kBarH, W - kEyesW, H - kBarH);
-      if (bar_changed || t + 40 >= g_next_bar) push(0, 0, W, kBarH);
+      if (radar_dirty) push(kEyesW, kBarH, kCW - kEyesW, H - kBarH);
+      if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
+    } else {
+      if (content) push(0, kBarH, kCW, H - kBarH);
+      if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     }
     g_ring_shown = ring_now;
   }
@@ -676,6 +965,12 @@ void command(const char* s) {
     return;
   }
   else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
+  else if (sscanf(s, "mode %d", &a) == 1) {
+    g_mode = a >= 0 && a < kModes ? a : FACE;
+    g_redraw_all = true;
+    printf("mode %d\n", g_mode);
+    return;
+  }
   else if (strcmp(s, "scan") == 0) { touch_scan(); return; }
   else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
   else if (sscanf(s, "rmode %d", &a) == 1 || strcmp(s, "rmode") == 0) {
