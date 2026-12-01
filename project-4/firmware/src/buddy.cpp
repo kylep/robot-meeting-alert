@@ -678,6 +678,45 @@ void command(const char* s) {
   else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
   else if (strcmp(s, "scan") == 0) { touch_scan(); return; }
   else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
+  else if (sscanf(s, "rmode %d", &a) == 1 || strcmp(s, "rmode") == 0) {
+    // LD2450 config: enable config (0x00FF), then query (0x0091) or set single (0x0080) /
+    // multi (0x0090) tracking, then end config (0x00FE). Prints the raw ACK bytes.
+    bool set = sscanf(s, "rmode %d", &a) == 1;
+    uint16_t cmd = !set ? 0x0091 : (a == 1 ? 0x0080 : 0x0090);
+    uart_set_irq_enables(uart1, false, false);
+    auto send = [](uint16_t c, const uint8_t* v, int n) {
+      uint8_t f[16] = {0xFD, 0xFC, 0xFB, 0xFA, uint8_t(2 + n), 0, uint8_t(c), uint8_t(c >> 8)};
+      for (int i = 0; i < n; ++i) f[8 + i] = v[i];
+      const uint8_t tail[4] = {0x04, 0x03, 0x02, 0x01};
+      for (int i = 0; i < 4; ++i) f[8 + n + i] = tail[i];
+      uart_write_blocking(uart1, f, 12 + n);
+    };
+    auto dump = [](const char* what) {
+      // Collect bytes for 150 ms and print only ACK frames (FD FC FB FA ...).
+      uint8_t buf[256];
+      int n = 0;
+      absolute_time_t end = make_timeout_time_ms(150);
+      while (!time_reached(end) && n < int(sizeof buf))
+        if (uart_is_readable(uart1)) buf[n++] = uart_getc(uart1);
+      watchdog_update();
+      printf("rmode %s:", what);
+      for (int i = 0; i + 3 < n; ++i)
+        if (buf[i] == 0xFD && buf[i + 1] == 0xFC && buf[i + 2] == 0xFB && buf[i + 3] == 0xFA) {
+          for (int k = i; k < n && k < i + 18; ++k) printf(" %02x", buf[k]);
+          break;
+        }
+      printf("\n");
+    };
+    const uint8_t on[2] = {0x01, 0x00};
+    send(0x00FF, on, 2);
+    dump("enable");
+    send(cmd, nullptr, 0);
+    dump(set ? "set" : "query");
+    send(0x00FE, nullptr, 0);
+    dump("end");
+    uart_set_irq_enables(uart1, true, false);
+    return;
+  }
   else if (strcmp(s, "rpower") == 0) {
     // Stop the Pico's TX line from feeding the radar through its RX pin, then see whether
     // the radar's TX stays high. If it drops, the radar had no real 5 V supply.
