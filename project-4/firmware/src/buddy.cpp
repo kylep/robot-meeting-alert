@@ -991,10 +991,13 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       push(0, 0, W, H);
       g_redraw_all = false;
     } else if (g_mode == FACE) {
+      // One push per frame: on Kyle's panel a second push straight after the first did not
+      // show (the mini radar froze until a tap forced full-screen pushes).
       const int fw = g_eyes_full ? kCW : kEyesW;
-      if (g_face_key != last_face_key) push(0, kBarH, fw, H - kBarH);  // sleep or words changed
-      else push(0, band_y, fw, band_h);                                // just the eyes
-      if (!g_eyes_full && radar_dirty) push(kEyesW, kBarH, kCW - kEyesW, H - kBarH), ++g_dbg_rpush;
+      if (g_face_key != last_face_key || (!g_eyes_full && radar_dirty))
+        push(0, kBarH, kCW, H - kBarH), ++g_dbg_rpush;  // face + mini radar
+      else
+        push(0, band_y, fw, band_h);  // just the eyes
       if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     } else {
       if (content) push(0, kBarH, kCW, H - kBarH);
