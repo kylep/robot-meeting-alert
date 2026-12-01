@@ -7,7 +7,7 @@ add_compile_options(-Wall -Wextra -Werror)
 
 set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(rma4_shared STATIC ${ROOT}/shared/rma4/ld2450.cpp)
+add_library(rma4_shared STATIC ${ROOT}/shared/rma4/ld2450.cpp ${ROOT}/shared/rma4/tracker.cpp)
 target_include_directories(rma4_shared PUBLIC ${ROOT}/shared)
 
 enable_testing()
@@ -15,3 +15,7 @@ enable_testing()
 add_executable(test_ld2450 test_ld2450.cpp)
 target_link_libraries(test_ld2450 rma4_shared)
 add_test(NAME test_ld2450 COMMAND test_ld2450)
+
+add_executable(test_tracker test_tracker.cpp)
+target_link_libraries(test_tracker rma4_shared)
+add_test(NAME test_tracker COMMAND test_tracker)

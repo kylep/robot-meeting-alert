@@ -21,6 +21,7 @@
 #include "buddy.hpp"
 #include "pins.hpp"
 #include "rma4/ld2450.hpp"
+#include "rma4/tracker.hpp"
 
 namespace {
 
@@ -315,29 +316,8 @@ rma4::RadarFrame g_frame_raw;  // exactly what the radar sent (for the raw view)
 
 // Setting: ignore anything farther than this. Bounded 0.5 to 6 m in 0.5 m steps.
 constexpr int kMaxMin = 500, kMaxMax = 6000, kMaxStep = 500;
-int g_max_mm = 2000;
-// A target counts once seen in kConfirm frames in a row (about 0.8 s at 12 frames/s); then
-// it is held through up to kMiss missed frames. Reflections flicker and never confirm.
-constexpr int kConfirm = 10, kMiss = 3;
-int g_run[3] = {}, g_missed[3] = {};
-rma4::Target g_held[3];
-
-rma4::RadarFrame steady(const rma4::RadarFrame& f) {
-  rma4::RadarFrame out;
-  for (int i = 0; i < 3; ++i) {
-    const auto& t = f.t[i];
-    float d = std::sqrt(float(t.x_mm) * t.x_mm + float(t.y_mm) * t.y_mm);
-    if (t.present && d <= g_max_mm) {
-      g_run[i] = g_run[i] < kConfirm ? g_run[i] + 1 : kConfirm;
-      g_missed[i] = 0;
-      g_held[i] = t;
-    } else if (++g_missed[i] > kMiss) {
-      g_run[i] = 0;
-    }
-    if (g_run[i] >= kConfirm && g_missed[i] <= kMiss) out.t[i] = g_held[i];
-  }
-  return out;
-}
+rma4::Tracker g_tracker;
+int& g_max_mm = g_tracker.max_mm;
 uint32_t g_frame_at = 0, g_seen_at = 0;
 
 uint8_t g_win[30], g_raw_pending[30];  // rolling window of the last 30 bytes
@@ -353,7 +333,7 @@ bool radar_poll() {
     if (g_parser.feed(b, f)) {
       memcpy(g_raw_pending, g_win, sizeof g_win);
       g_frame_raw = f;
-      g_frame = steady(f);
+      g_frame = g_tracker.update(f);
       g_frame_at = now_ms();
       got = true;
     }
@@ -1315,9 +1295,6 @@ void command(const char* s) {
     printf("buddy: radar %lu/s bytes=%lu dropped=%lu over=%lu | touch 0x%02x taps=%lu | ",
            (unsigned long)g_fps, (unsigned long)g_rx_bytes, (unsigned long)g_parser.dropped_bytes(),
            (unsigned long)g_rx_over, g_touch_addr < 0 ? 0 : g_touch_addr, (unsigned long)g_touches);
-    printf("run=%d,%d,%d missed=%d,%d,%d raw=%d%d%d | ", g_run[0], g_run[1], g_run[2], g_missed[0],
-           g_missed[1], g_missed[2], g_frame_raw.t[0].present, g_frame_raw.t[1].present,
-           g_frame_raw.t[2].present);
     for (int i = 0; i < 3; ++i) {
       const auto& tg = g_frame.t[i];
       if (tg.present && now_ms() - g_frame_at < 1500) printf("%d:(%d,%d) ", i + 1, tg.x_mm, tg.y_mm);

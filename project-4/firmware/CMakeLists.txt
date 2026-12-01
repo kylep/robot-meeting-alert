@@ -18,6 +18,7 @@ add_executable(rma4_firmware
   src/main.cpp
   src/buddy.cpp
   ${ROOT}/shared/rma4/ld2450.cpp
+  ${ROOT}/shared/rma4/tracker.cpp
   ${P3}/auth.cpp
   ${P3}/device.cpp
   ${P3}/knob.cpp
