@@ -379,15 +379,27 @@ void draw_bar() {
 }
 
 uint32_t g_blink_at = 0;
+uint32_t g_dbg_frames = 0, g_dbg_rpush = 0, g_dbg_blinks = 0, g_dbg_asleep = 0;
 float g_px = 0, g_py = 0;  // smoothed pupil offset
 
-void draw_eyes(uint32_t t) {
-  fill(0, kBarH, kEyesW, H - kBarH, BG);
+bool g_eyes_full = false;  // setting: eyes fill the screen (no mini radar)
+int g_face_key = -1;       // changes when the face needs a full repaint (sleep, words)
+constexpr uint32_t kSleepMs = 5000;  // nobody seen for this long: eyes close
+
+// Draws the face into x 0..w. Returns the band that changes every frame (the eyes) in
+// band_y / band_h; when the rest of the face changes too, g_face_key changes.
+void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
+  fill(0, kBarH, w, H - kBarH, BG);
+  const bool full = w > kEyesW;
+  const float k = full ? 1.6f : 1.0f;
+  const int r = int(40 * k), cy = full ? 140 : 150;
+  const int ex[2] = {full ? w * 3 / 10 : 55, full ? w * 7 / 10 : 145};
   int n = people();
   const rma4::Target* near = nullptr;
   for (const auto& tg : g_frame.t)
     if (n && tg.present && (!near || tg.y_mm < near->y_mm)) near = &tg;
-  bool asleep = g_seen_at == 0 || t - g_seen_at > 60'000;
+  // Signed difference: g_seen_at can be a little later than t.
+  bool asleep = g_seen_at == 0 || int32_t(t - g_seen_at) > int32_t(kSleepMs);
   float want_x = 0, want_y = 0;
   if (near) {
     float ang = std::atan2(lateral(*near), float(near->y_mm > 1 ? near->y_mm : 1));
@@ -398,34 +410,39 @@ void draw_eyes(uint32_t t) {
   }
   g_px += (want_x * 20 - g_px) * 0.35f;
   g_py += (want_y * 10 - g_py) * 0.35f;
-  if (t > g_blink_at + 150 && get_rand_32() % 90 == 0) g_blink_at = t;
+  if (t > g_blink_at + 150 && get_rand_32() % 90 == 0) g_blink_at = t, ++g_dbg_blinks;
+  if (asleep) ++g_dbg_asleep;
   bool blink = t - g_blink_at < 150;
-  const int cy = 150, r = 40;
-  for (int cx : {55, 145}) {
+  for (int cx : ex) {
     if (asleep || blink) {
       fill(cx - r, cy - 3, 2 * r, 6, WHITE);
     } else {
+      int px = cx + int(g_px * k), py = cy + int(g_py * k);
       disc(cx, cy, r, WHITE);
-      disc(cx + int(g_px), cy + int(g_py), 17, BLACK);
-      disc(cx + int(g_px) + 6, cy + int(g_py) - 6, 4, WHITE);
+      disc(px, py, int(17 * k), BLACK);
+      disc(px + int(6 * k), py - int(6 * k), int(4 * k), WHITE);
     }
   }
   // Smile: the bottom part of a ring.
-  for (int dy = 0; dy <= 45; ++dy)
-    for (int dx = -45; dx <= 45; ++dx) {
+  const int sr = int(45 * k), sw = int(5 * k), scx = w / 2, scy = full ? 190 : 195;
+  for (int dy = sr / 2; dy <= sr; ++dy)
+    for (int dx = -sr; dx <= sr; ++dx) {
       int d2 = dx * dx + dy * dy;
-      if (dy > 22 && d2 <= 45 * 45 && d2 >= 40 * 40) g_fb[(195 + dy) * W + 100 + dx] = WHITE;
+      if (d2 <= sr * sr && d2 >= (sr - sw) * (sr - sw)) g_fb[(scy + dy) * W + scx + dx] = WHITE;
     }
-  if (asleep) {
-    text(120, 95, "z", 2, DIM);
-    text(140, 80, "z", 2, DIM);
-    text(160, 65, "z", 2, DIM);
-  }
+  if (asleep)
+    for (int i = 0; i < 3; ++i)
+      text(ex[1] - int(25 * k) + int(20 * k) * i, cy - int(45 * k) - int(12 * k) * i, "z",
+           full ? 3 : 2, DIM);
   char s[24];
   if (n == 0) snprintf(s, sizeof s, "nobody here");
   else snprintf(s, sizeof s, n == 1 ? "I see you!" : "I see %d of you", n);
-  text((kEyesW - 16 * int(strlen(s))) / 2 > 0 ? (kEyesW - 16 * int(strlen(s))) / 2 : 0, 280, s,
-       strlen(s) > 12 ? 1 : 2, WHITE);
+  int scale = full ? 3 : (strlen(s) > 12 ? 1 : 2);
+  int tw = 8 * scale * int(strlen(s));
+  text(tw < w ? (w - tw) / 2 : 0, full ? 280 : 280, s, scale, WHITE);
+  band_y = cy - r - 2;
+  band_h = 2 * r + 4;
+  g_face_key = (asleep ? 1000 : 0) + n * 10 + (full ? 1 : 0);
 }
 
 // ---------------------------------------------------------------- views
@@ -568,10 +585,11 @@ void draw_targets(const Scope& s, int x0, int w, bool big) {
     }
     int x, y;
     to_px(s, lateral(t), t.y_mm, x, y);
-    if (big) {
+    {
       float k = float(s.r) / kRangeMm[g_range];
       int rb = int(t.resolution_mm * k);
-      rb = rb < 14 ? 14 : (rb > 70 ? 70 : rb);
+      const int rmin = big ? 14 : 10, rmax = big ? 70 : 40;
+      rb = rb < rmin ? rmin : (rb > rmax ? rmax : rb);
       if (inside(x, y, rb)) ring(x, y, rb, rb - 2, dim(kDot[i], 1, 2));
       if (tr.n >= 6) {  // where it is heading: the last few positions, stretched out
         int ex = x + (px[tr.n - 1] - px[tr.n - 6]) * 3, ey = y + (py[tr.n - 1] - py[tr.n - 6]) * 3;
@@ -581,11 +599,12 @@ void draw_targets(const Scope& s, int x0, int w, bool big) {
           disc(ex, ey, 3, WHITE);
         }
       }
-      snprintf(str, sizeof str, "%d  %+.2fm side  %.2fm out  %+dcm/s", i + 1,
-               lateral(t) / 1000.0f, t.y_mm / 1000.0f, t.speed_cms);
-    } else {
-      snprintf(str, sizeof str, "%d  %+.1fm side  %.1fm out", i + 1, lateral(t) / 1000.0f,
-               t.y_mm / 1000.0f);
+      if (big)
+        snprintf(str, sizeof str, "%d  %+.2fm side  %.2fm out  %+dcm/s", i + 1,
+                 lateral(t) / 1000.0f, t.y_mm / 1000.0f, t.speed_cms);
+      else
+        snprintf(str, sizeof str, "%d %+.2fm side %.2fm out", i + 1, lateral(t) / 1000.0f,
+                 t.y_mm / 1000.0f);
     }
     if (inside(x, y, big ? 10 : 8)) disc(x, y, big ? 10 : 8, kDot[i]);
     text(x0 + 8, kBarH + 8 + i * 14, str, 1, kDot[i]);
@@ -699,11 +718,31 @@ void draw_gear(int cx, int cy, int r, uint16_t c, uint16_t hole) {
   disc(cx, cy, r / 2, hole);
 }
 
+// Settings buttons (content-area coordinates).
+struct Btn { int x, y, w, h; };
+constexpr Btn kEyesHalf{150, 70, 120, 50}, kEyesFull{286, 70, 120, 50};
+
+bool hit(const Btn& b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
+
+void draw_button(const Btn& b, const char* label, bool on) {
+  fill(b.x, b.y, b.w, b.h, on ? rgb(50, 70, 130) : rgb(26, 32, 50));
+  if (on) {
+    fill(b.x, b.y, b.w, 2, WHITE), fill(b.x, b.y + b.h - 2, b.w, 2, WHITE);
+    fill(b.x, b.y, 2, b.h, WHITE), fill(b.x + b.w - 2, b.y, 2, b.h, WHITE);
+  }
+  int tw = 16 * int(strlen(label));
+  text(b.x + (b.w - tw) / 2, b.y + (b.h - 16) / 2, label, 2, on ? WHITE : DIM);
+}
+
 void draw_settings() {
   fill(0, kBarH, kCW, H - kBarH, BG);
-  draw_gear(kCW / 2, 130, 40, DIM, BG);
-  text(kCW / 2 - 4 * 24, 200, "SETTINGS", 3, WHITE);
-  text(kCW / 2 - 11 * 8, 240, "coming soon", 2, DIM);
+  draw_gear(36, kBarH + 22, 12, DIM, BG);
+  text(60, kBarH + 14, "SETTINGS", 2, WHITE);
+  text(20, 87, "EYES", 3, WHITE);
+  draw_button(kEyesHalf, "HALF", !g_eyes_full);
+  draw_button(kEyesFull, "FULL", g_eyes_full);
+  text(20, 140, "half: eyes + mini radar   full: just eyes", 1, DIM);
+  text(20, H - 16, "more settings coming soon", 1, DIM);
 }
 
 void draw_sidebar() {
@@ -834,6 +873,7 @@ void init() {
 
 bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   bool radar_new = radar_poll();
+  t = now_ms();  // radar_poll stamps frames with now_ms(); keep t from lagging behind
   // Missed the touch chip at boot? Look again every 2 s until it answers.
   static uint32_t next_scan = 0;
   if (g_touch_addr < 0 && t >= next_scan) {
@@ -856,7 +896,11 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
           int m = (sy - kBarH) / kBtnH;
           g_mode = m < kModes ? m : kModes - 1;
           g_redraw_all = true;
-        } else if ((g_mode == FACE && sx >= kEyesW) || g_mode == BIG || g_mode == HEAT) {
+        } else if (g_mode == SETTINGS) {
+          if (hit(kEyesHalf, sx, sy)) g_eyes_full = false, g_redraw_all = true;
+          if (hit(kEyesFull, sx, sy)) g_eyes_full = true, g_redraw_all = true;
+        } else if ((g_mode == FACE && !g_eyes_full && sx >= kEyesW) || g_mode == BIG ||
+                   g_mode == HEAT) {
           g_range = (g_range + 1) % 3;
           for (auto& row : g_heat)
             for (float& v : row) v = 0;
@@ -915,13 +959,17 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
                    (g_mode != SETTINGS && g_radar_dirty);
     draw_bar();
     if (g_redraw_all) draw_sidebar();
+    int band_y = 0, band_h = 0;
+    static int last_face_key = -2;
     bool radar_dirty = g_radar_dirty;
     g_radar_dirty = false;
     switch (g_mode) {
       case FACE:
-        draw_eyes(t);
-        draw_scope(kMini, kEyesW, kCW - kEyesW);
-        draw_targets(kMini, kEyesW, kCW - kEyesW, false);
+        draw_eyes(t, g_eyes_full ? kCW : kEyesW, band_y, band_h);
+        if (!g_eyes_full) {
+          draw_scope(kMini, kEyesW, kCW - kEyesW);
+          draw_targets(kMini, kEyesW, kCW - kEyesW, false);
+        }
         break;
       case BIG:
         if (content) draw_scope(kBig, 0, kCW), draw_targets(kBig, 0, kCW, true);
@@ -939,14 +987,18 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       push(0, 0, W, H);
       g_redraw_all = false;
     } else if (g_mode == FACE) {
-      push(0, 60, kEyesW, H - 60);
-      if (radar_dirty) push(kEyesW, kBarH, kCW - kEyesW, H - kBarH);
+      const int fw = g_eyes_full ? kCW : kEyesW;
+      if (g_face_key != last_face_key) push(0, kBarH, fw, H - kBarH);  // sleep or words changed
+      else push(0, band_y, fw, band_h);                                // just the eyes
+      if (!g_eyes_full && radar_dirty) push(kEyesW, kBarH, kCW - kEyesW, H - kBarH), ++g_dbg_rpush;
       if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     } else {
       if (content) push(0, kBarH, kCW, H - kBarH);
       if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     }
     g_ring_shown = ring_now;
+    last_face_key = g_mode == FACE ? g_face_key : -2;
+    ++g_dbg_frames;
   }
   return tapped;
 }
@@ -965,6 +1017,12 @@ void command(const char* s) {
     return;
   }
   else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
+  else if (sscanf(s, "eyes %d", &a) == 1) {
+    g_eyes_full = a != 0;
+    g_redraw_all = true;
+    printf("eyes %s\n", g_eyes_full ? "full" : "half");
+    return;
+  }
   else if (sscanf(s, "mode %d", &a) == 1) {
     g_mode = a >= 0 && a < kModes ? a : FACE;
     g_redraw_all = true;
@@ -1123,6 +1181,21 @@ void command(const char* s) {
       printf(" [%02x]=%02x", id, v);
     }
     printf("\n");
+    return;
+  }
+  else if (strcmp(s, "dbg") == 0) {  // counts since the last !dbg
+    static uint32_t at = 0;
+    uint32_t now = now_ms();
+    printf("dbg %lu ms: frames=%lu radar_pushes=%lu blinks=%lu asleep_frames=%lu radar_frames=%lu seen_ago=%lu ms\n",
+           (unsigned long)(now - at), (unsigned long)g_dbg_frames, (unsigned long)g_dbg_rpush,
+           (unsigned long)g_dbg_blinks, (unsigned long)g_dbg_asleep, (unsigned long)g_parser.frames(),
+           (unsigned long)(now - g_seen_at));
+    uint32_t sum = 0;
+    for (int y = kBarH; y < H; ++y)
+      for (int x = kEyesW; x < kCW; ++x) sum = sum * 31 + g_fb[y * W + x];
+    printf("dbg radar panel checksum %08lx mode=%d\n", (unsigned long)sum, g_mode);
+    g_dbg_frames = g_dbg_rpush = g_dbg_blinks = g_dbg_asleep = 0;
+    at = now;
     return;
   }
   else if (strcmp(s, "stat") == 0) {
