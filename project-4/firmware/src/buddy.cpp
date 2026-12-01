@@ -310,7 +310,34 @@ void radar_probe() {
 }
 
 rma4::Ld2450Parser g_parser;
-rma4::RadarFrame g_frame;
+rma4::RadarFrame g_frame;      // what the views use: capped by distance, steady targets only
+rma4::RadarFrame g_frame_raw;  // exactly what the radar sent (for the raw view)
+
+// Setting: ignore anything farther than this. Bounded 0.5 to 6 m in 0.5 m steps.
+constexpr int kMaxMin = 500, kMaxMax = 6000, kMaxStep = 500;
+int g_max_mm = 2000;
+// A target counts once seen in kConfirm frames in a row (about 0.8 s at 12 frames/s); then
+// it is held through up to kMiss missed frames. Reflections flicker and never confirm.
+constexpr int kConfirm = 10, kMiss = 3;
+int g_run[3] = {}, g_missed[3] = {};
+rma4::Target g_held[3];
+
+rma4::RadarFrame steady(const rma4::RadarFrame& f) {
+  rma4::RadarFrame out;
+  for (int i = 0; i < 3; ++i) {
+    const auto& t = f.t[i];
+    float d = std::sqrt(float(t.x_mm) * t.x_mm + float(t.y_mm) * t.y_mm);
+    if (t.present && d <= g_max_mm) {
+      g_run[i] = g_run[i] < kConfirm ? g_run[i] + 1 : kConfirm;
+      g_missed[i] = 0;
+      g_held[i] = t;
+    } else if (++g_missed[i] > kMiss) {
+      g_run[i] = 0;
+    }
+    if (g_run[i] >= kConfirm && g_missed[i] <= kMiss) out.t[i] = g_held[i];
+  }
+  return out;
+}
 uint32_t g_frame_at = 0, g_seen_at = 0;
 
 uint8_t g_win[30], g_raw_pending[30];  // rolling window of the last 30 bytes
@@ -325,7 +352,8 @@ bool radar_poll() {
     g_win[sizeof g_win - 1] = b;
     if (g_parser.feed(b, f)) {
       memcpy(g_raw_pending, g_win, sizeof g_win);
-      g_frame = f;
+      g_frame_raw = f;
+      g_frame = steady(f);
       g_frame_at = now_ms();
       got = true;
     }
@@ -562,6 +590,16 @@ void draw_scope(const Scope& s, int x0, int w, bool fill_wedge = true) {
     snprintf(lbl, sizeof lbl, "%.1fm", kRangeMm[g_range] * (k + 1) / 3000.0f);
     text(s.ox + 4, s.oy - rr[k] - 10, lbl, 1, DIM);
   }
+  if (g_max_mm < kRangeMm[g_range]) {  // the max-distance setting, as a red arc
+    int rc = s.r * g_max_mm / kRangeMm[g_range];
+    for (int y = s.oy - rc - 1; y <= s.oy; ++y)
+      for (int x = s.ox - rc; x <= s.ox + rc; ++x) {
+        int dx = x - s.ox, dy = s.oy - y, d2 = dx * dx + dy * dy;
+        if (y >= kBarH && x >= x0 && x < x0 + w && dx * dx <= 3 * dy * dy &&
+            d2 >= (rc - 1) * (rc - 1) && d2 <= rc * rc)
+          g_fb[y * W + x] = rgb(170, 50, 50);
+      }
+  }
   text(x0 + w - 92, H - 12, "tap to zoom", 1, DIM);
   disc(s.ox, s.oy, 4, GREY);
 }
@@ -689,7 +727,7 @@ void draw_raw() {
   text(8, kBarH + 30, "#  SIDE   OUT SPEED  RES", 2, DIM);
   bool fresh = now_ms() - g_frame_at < 1500;
   for (int i = 0; i < 3; ++i) {
-    const auto& t = g_frame.t[i];
+    const auto& t = g_frame_raw.t[i];
     char s[40];
     if (fresh && t.present)
       snprintf(s, sizeof s, "%d %5d %5d %5d %4u", i + 1, t.x_mm, t.y_mm, t.speed_cms,
@@ -725,6 +763,7 @@ void draw_gear(int cx, int cy, int r, uint16_t c, uint16_t hole) {
 // Settings buttons (content-area coordinates).
 struct Btn { int x, y, w, h; };
 constexpr Btn kEyesHalf{150, 70, 120, 50}, kEyesFull{286, 70, 120, 50};
+constexpr Btn kMaxDown{150, 170, 60, 50}, kMaxUp{346, 170, 60, 50};
 
 bool hit(const Btn& b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
 
@@ -745,7 +784,15 @@ void draw_settings() {
   text(20, 87, "EYES", 3, WHITE);
   draw_button(kEyesHalf, "HALF", !g_eyes_full);
   draw_button(kEyesFull, "FULL", g_eyes_full);
-  text(20, 140, "half: eyes + mini radar   full: just eyes", 1, DIM);
+  text(20, 130, "half: eyes + mini radar   full: just eyes", 1, DIM);
+  text(20, 180, "MAX", 2, WHITE);
+  text(20, 198, "DIST", 2, WHITE);
+  draw_button(kMaxDown, "-", false);
+  draw_button(kMaxUp, "+", false);
+  char v[8];
+  snprintf(v, sizeof v, "%.1fm", g_max_mm / 1000.0f);
+  text(278 - 12 * int(strlen(v)), 183, v, 3, WHITE);
+  text(20, 230, "ignores anything farther away (0.5 to 6 m)", 1, DIM);
   text(20, H - 16, "more settings coming soon", 1, DIM);
 }
 
@@ -903,6 +950,8 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
         } else if (g_mode == SETTINGS) {
           if (hit(kEyesHalf, sx, sy)) g_eyes_full = false, g_redraw_all = true;
           if (hit(kEyesFull, sx, sy)) g_eyes_full = true, g_redraw_all = true;
+          if (hit(kMaxDown, sx, sy) && g_max_mm > kMaxMin) g_max_mm -= kMaxStep, g_redraw_all = true;
+          if (hit(kMaxUp, sx, sy) && g_max_mm < kMaxMax) g_max_mm += kMaxStep, g_redraw_all = true;
         } else if ((g_mode == FACE && !g_eyes_full && sx >= kEyesW) || g_mode == BIG ||
                    g_mode == HEAT) {
           g_range = (g_range + 1) % 3;
@@ -1064,6 +1113,12 @@ void command(const char* s) {
       watchdog_update();
     }
     printf("SNAP END\n");
+    return;
+  }
+  else if (sscanf(s, "maxd %d", &a) == 1) {
+    g_max_mm = a < kMaxMin ? kMaxMin : (a > kMaxMax ? kMaxMax : a);
+    g_redraw_all = true;
+    printf("max distance %d mm\n", g_max_mm);
     return;
   }
   else if (sscanf(s, "eyes %d", &a) == 1) {
@@ -1251,6 +1306,9 @@ void command(const char* s) {
     printf("buddy: radar %lu/s bytes=%lu dropped=%lu over=%lu | touch 0x%02x taps=%lu | ",
            (unsigned long)g_fps, (unsigned long)g_rx_bytes, (unsigned long)g_parser.dropped_bytes(),
            (unsigned long)g_rx_over, g_touch_addr < 0 ? 0 : g_touch_addr, (unsigned long)g_touches);
+    printf("run=%d,%d,%d missed=%d,%d,%d raw=%d%d%d | ", g_run[0], g_run[1], g_run[2], g_missed[0],
+           g_missed[1], g_missed[2], g_frame_raw.t[0].present, g_frame_raw.t[1].present,
+           g_frame_raw.t[2].present);
     for (int i = 0; i < 3; ++i) {
       const auto& tg = g_frame.t[i];
       if (tg.present && now_ms() - g_frame_at < 1500) printf("%d:(%d,%d) ", i + 1, tg.x_mm, tg.y_mm);
