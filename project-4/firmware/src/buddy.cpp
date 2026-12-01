@@ -440,8 +440,14 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
     float close = (2500.0f - float(near->y_mm)) / 2500.0f;
     want_y = close < 0 ? 0 : (close > 1 ? 1 : close);
   }
-  g_px += (want_x * 20 - g_px) * 0.35f;
-  g_py += (want_y * 10 - g_py) * 0.35f;
+  // Ease toward the target over about 0.2 s, by elapsed time rather than per frame, so the
+  // glide stays smooth whatever the frame rate.
+  static uint32_t last_t = 0;
+  float dt = (t - last_t) / 1000.0f;
+  last_t = t;
+  float a = 1.0f - std::exp(-(dt > 0.2f ? 0.2f : dt) / 0.2f);
+  g_px += (want_x * 20 - g_px) * a;
+  g_py += (want_y * 10 - g_py) * a;
   if (t > g_blink_at + 150 && get_rand_32() % 90 == 0) g_blink_at = t, ++g_dbg_blinks;
   if (asleep) ++g_dbg_asleep;
   bool blink = t - g_blink_at < 150;
@@ -466,15 +472,9 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
     for (int i = 0; i < 3; ++i)
       text(ex[1] - int(25 * k) + int(20 * k) * i, cy - int(45 * k) - int(12 * k) * i, "z",
            full ? 3 : 2, DIM);
-  char s[24];
-  if (n == 0) snprintf(s, sizeof s, "nobody here");
-  else snprintf(s, sizeof s, n == 1 ? "I see you!" : "I see %d of you", n);
-  int scale = full ? 3 : (strlen(s) > 12 ? 1 : 2);
-  int tw = 8 * scale * int(strlen(s));
-  text(tw < w ? (w - tw) / 2 : 0, full ? 280 : 280, s, scale, WHITE);
   band_y = cy - r - 2;
   band_h = 2 * r + 4;
-  g_face_key = (asleep ? 1000 : 0) + n * 10 + (full ? 1 : 0);
+  g_face_key = (asleep ? 2 : 0) + (full ? 1 : 0);
 }
 
 // ---------------------------------------------------------------- views
@@ -1042,11 +1042,20 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     } else if (g_mode == FACE) {
       // One push per frame: on Kyle's panel a second push straight after the first did not
       // show (the mini radar froze until a tap forced full-screen pushes).
+      // The mini radar repaints at most 4 times a second (a full content push takes ~70 ms),
+      // so the eyes get many cheap frames in between and glide instead of stutter.
+      static bool mini_pending = false;
+      static uint32_t next_mini = 0;
+      mini_pending |= radar_dirty;
+      const bool mini_now = !g_eyes_full && mini_pending && t >= next_mini;
       const int fw = g_eyes_full ? kCW : kEyesW;
-      if (g_face_key != last_face_key || (!g_eyes_full && radar_dirty))
+      if (g_face_key != last_face_key || mini_now) {
         push(0, kBarH, kCW, H - kBarH), ++g_dbg_rpush;  // face + mini radar
-      else
+        mini_pending = false;
+        next_mini = t + 250;
+      } else {
         push(0, band_y, fw, band_h);  // just the eyes
+      }
       if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     } else {
       if (content) push(0, kBarH, kCW, H - kBarH);
