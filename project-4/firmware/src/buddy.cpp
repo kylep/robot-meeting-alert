@@ -386,8 +386,9 @@ void draw_bar() {
   bool radar_ok = now_ms() - g_frame_at < 1500;
   char s[24];
   snprintf(s, sizeof s, radar_ok ? "RADAR %2lu/s" : "RADAR --", (unsigned long)g_fps);
-  text(190, 5, s, 2, radar_ok ? GREEN : RED);
-  text(370, 5, g_touch_addr >= 0 ? "TOUCH OK" : "TOUCH --", 2, g_touch_addr >= 0 ? GREEN : RED);
+  text(174, 5, s, 2, radar_ok ? GREEN : RED);
+  text(W - 4 - 8 * 16, 5, g_touch_addr >= 0 ? "TOUCH OK" : "TOUCH --", 2,
+       g_touch_addr >= 0 ? GREEN : RED);
 }
 
 uint32_t g_blink_at = 0;
@@ -580,7 +581,7 @@ void draw_scope(const Scope& s, int x0, int w, bool fill_wedge = true) {
           g_fb[y * W + x] = rgb(170, 50, 50);
       }
   }
-  text(x0 + w - 92, H - 12, "tap to zoom", 1, DIM);
+  if (w > 300) text(x0 + w - 92, kBarH + 6, "tap to zoom", 1, DIM);  // big view only
   disc(s.ox, s.oy, 4, GREY);
 }
 
@@ -612,7 +613,7 @@ void draw_targets(const Scope& s, int x0, int w, bool big) {
       int rb = int(t.resolution_mm * k);
       const int rmin = big ? 14 : 10, rmax = big ? 70 : 40;
       rb = rb < rmin ? rmin : (rb > rmax ? rmax : rb);
-      if (inside(x, y, rb)) ring(x, y, rb, rb - 2, dim(kDot[i], 1, 2));
+      if (big && inside(x, y, rb)) ring(x, y, rb, rb - 2, dim(kDot[i], 1, 2));
       if (tr.n >= 6) {  // where it is heading: the last few positions, stretched out
         int ex = x + (px[tr.n - 1] - px[tr.n - 6]) * 3, ey = y + (py[tr.n - 1] - py[tr.n - 6]) * 3;
         if (inside(ex, ey, 4) && (ex != x || ey != y)) {
@@ -1088,14 +1089,15 @@ void command(const char* s) {
     printf("ptest done\n");
     return;
   }
-  else if (strcmp(s, "snap") == 0) {
-    // Half-resolution copy of the frame buffer: "SNAP w h", then one hex line per row of
-    // RGB565 pixels (as stored: byte-swapped), then "SNAP END".
-    printf("SNAP %d %d\n", W / 2, H / 2);
-    static char line[W / 2 * 4 + 2];
-    for (int y = 0; y < H; y += 2) {
+  else if (strcmp(s, "snap") == 0 || strcmp(s, "snapf") == 0) {
+    // Copy of the frame buffer (half resolution, or full with snapf): "SNAP w h", then one
+    // hex line per row of RGB565 pixels (as stored: byte-swapped), then "SNAP END".
+    const int st = strcmp(s, "snapf") == 0 ? 1 : 2;
+    printf("SNAP %d %d\n", W / st, H / st);
+    static char line[W * 4 + 2];
+    for (int y = 0; y < H; y += st) {
       char* o = line;
-      for (int x = 0; x < W; x += 2) o += sprintf(o, "%04x", g_fb[y * W + x]);
+      for (int x = 0; x < W; x += st) o += sprintf(o, "%04x", g_fb[y * W + x]);
       *o++ = '\n';
       *o = 0;
       fputs(line, stdout);
