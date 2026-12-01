@@ -31,6 +31,10 @@ uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 uint8_t g_madctl = 0xE8;  // landscape, turned 180° (Kyle mounts the screen upside down) + BGR
 bool g_invert = true;     // IPS panels usually need colour inversion on
 bool g_tswap = true, g_tfx = true, g_tfy = true;  // touch -> screen mapping
+// Affine touch calibration from !cal; when on, it replaces the swap/flip mapping.
+// Defaults measured on Kyle's screen with !cal (2026-11-30).
+float g_tcal[6] = {0.0029f, -1.0011f, 476.4f, 1.1304f, -0.0005f, -23.6f};
+bool g_tcal_on = true;
 bool g_mirror = true;  // draw the radar as a mirror: walk right, dot goes right
 
 // ---------------------------------------------------------------- screen (ST7796U over SPI0)
@@ -221,9 +225,16 @@ bool touch_read(int& sx, int& sy, int& rawx, int& rawy) {
   if (n < 1 || n > 2) return false;
   rawx = ((b[1] & 0x0F) << 8) | b[2];  // panel's own portrait axes: 0..319
   rawy = ((b[3] & 0x0F) << 8) | b[4];  //                           0..479
-  int x = g_tswap ? rawy : rawx, y = g_tswap ? rawx : rawy;
-  if (g_tfx) x = W - 1 - x;
-  if (g_tfy) y = H - 1 - y;
+  int x, y;
+  if (g_tcal_on) {
+    x = int(g_tcal[0] * rawx + g_tcal[1] * rawy + g_tcal[2] + 0.5f);
+    y = int(g_tcal[3] * rawx + g_tcal[4] * rawy + g_tcal[5] + 0.5f);
+  } else {
+    x = g_tswap ? rawy : rawx;
+    y = g_tswap ? rawx : rawy;
+    if (g_tfx) x = W - 1 - x;
+    if (g_tfy) y = H - 1 - y;
+  }
   sx = x < 0 ? 0 : (x >= W ? W - 1 : x);
   sy = y < 0 ? 0 : (y >= H ? H - 1 : y);
   return true;
@@ -446,6 +457,74 @@ void draw_radar() {
 
 bool g_redraw_all = true, g_was_down = false, g_ring_shown = false;
 int g_tx = 0, g_ty = 0;
+
+// ---------------------------------------------------------------- touch calibration
+// !cal shows five dots one at a time. Each poke is averaged over the time the finger is
+// down, then a least-squares affine fit maps raw touch -> screen (covers swap, flips,
+// scale and offset at once).
+constexpr int kCalN = 5;
+constexpr int kCalX[kCalN] = {40, W - 40, W - 40, 40, W / 2};
+constexpr int kCalY[kCalN] = {40, 40, H - 40, H - 40, H / 2};
+int g_cal_step = -1;                 // -1 = not calibrating
+float g_cal_rx[kCalN], g_cal_ry[kCalN];
+float g_sum_x = 0, g_sum_y = 0;
+int g_sum_n = 0;
+
+// Solve the 3x3 system m * v = r by Cramer's rule. Returns false if singular.
+bool solve3(const float m[3][3], const float r[3], float v[3]) {
+  auto det = [](const float a[3][3]) {
+    return a[0][0] * (a[1][1] * a[2][2] - a[1][2] * a[2][1]) -
+           a[0][1] * (a[1][0] * a[2][2] - a[1][2] * a[2][0]) +
+           a[0][2] * (a[1][0] * a[2][1] - a[1][1] * a[2][0]);
+  };
+  float d = det(m);
+  if (std::fabs(d) < 1e-6f) return false;
+  for (int c = 0; c < 3; ++c) {
+    float t[3][3];
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j) t[i][j] = j == c ? r[i] : m[i][j];
+    v[c] = det(t) / d;
+  }
+  return true;
+}
+
+bool cal_finish() {
+  // Normal equations for screen = a*rx + b*ry + c, once for x and once for y.
+  float m[3][3] = {}, rx3[3] = {}, ry3[3] = {};
+  for (int i = 0; i < kCalN; ++i) {
+    const float row[3] = {g_cal_rx[i], g_cal_ry[i], 1.0f};
+    for (int a = 0; a < 3; ++a) {
+      for (int b = 0; b < 3; ++b) m[a][b] += row[a] * row[b];
+      rx3[a] += row[a] * kCalX[i];
+      ry3[a] += row[a] * kCalY[i];
+    }
+  }
+  float vx[3], vy[3];
+  if (!solve3(m, rx3, vx) || !solve3(m, ry3, vy)) return false;
+  for (int i = 0; i < 3; ++i) g_tcal[i] = vx[i], g_tcal[3 + i] = vy[i];
+  g_tcal_on = true;
+  printf("cal ok: x = %.4f*rx + %.4f*ry + %.1f ; y = %.4f*rx + %.4f*ry + %.1f\n", vx[0], vx[1],
+         vx[2], vy[0], vy[1], vy[2]);
+  for (int i = 0; i < kCalN; ++i) {
+    float sx = vx[0] * g_cal_rx[i] + vx[1] * g_cal_ry[i] + vx[2];
+    float sy = vy[0] * g_cal_rx[i] + vy[1] * g_cal_ry[i] + vy[2];
+    printf("cal dot %d (%d,%d) raw=(%.0f,%.0f) fit=(%.0f,%.0f)\n", i + 1, kCalX[i], kCalY[i],
+           g_cal_rx[i], g_cal_ry[i], sx, sy);
+  }
+  return true;
+}
+
+void cal_draw() {
+  fill(0, 0, W, H, BLACK);
+  int cx = kCalX[g_cal_step], cy = kCalY[g_cal_step];
+  fill(cx - 18, cy - 1, 37, 3, WHITE);
+  fill(cx - 1, cy - 18, 3, 37, WHITE);
+  ring(cx, cy, 12, 9, RED);
+  char msg[32];
+  snprintf(msg, sizeof msg, "POKE THE DOT %d/%d", g_cal_step + 1, kCalN);
+  text(W / 2 - 8 * 2 * 8, H / 2 + 40, msg, 2, WHITE);
+  push(0, 0, W, H);
+}
 uint32_t g_ring_until = 0, g_next_frame = 0, g_next_bar = 0, g_frames_last = 0;
 
 }  // namespace
@@ -458,7 +537,8 @@ void init() {
   gpio_put(pins::kLcdBl, 0);
   lcd_init();
   test_pattern();
-  backlight_init(85);
+  // Steady on, not PWM: at 85% PWM the touch chip reads back nothing but zeros.
+  gpio_put(pins::kLcdBl, 1);
   touch_init();
   radar_init();
   sleep_ms(700);  // test pattern on screen for about a second
@@ -483,7 +563,28 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     if (!g_was_down) {
       ++g_touches;
       tapped = true;
+      printf("tap raw=(%d,%d) screen=(%d,%d)\n", rx, ry, sx, sy);
     }
+  }
+  if (g_cal_step >= 0) {
+    if (down) {
+      g_sum_x += rx, g_sum_y += ry, ++g_sum_n;
+    } else if (g_was_down && g_sum_n > 0) {  // finger lifted: record this dot
+      g_cal_rx[g_cal_step] = g_sum_x / g_sum_n;
+      g_cal_ry[g_cal_step] = g_sum_y / g_sum_n;
+      printf("cal dot %d raw=(%.0f,%.0f) from %d samples\n", g_cal_step + 1, g_cal_rx[g_cal_step],
+             g_cal_ry[g_cal_step], g_sum_n);
+      g_sum_x = g_sum_y = 0, g_sum_n = 0;
+      if (++g_cal_step == kCalN) {
+        if (!cal_finish()) printf("cal failed: points too close together, run !cal again\n");
+        g_cal_step = -1;
+        g_redraw_all = true;
+      } else {
+        cal_draw();
+      }
+    }
+    g_was_down = down;
+    return tapped;
   }
   g_was_down = down;
 
@@ -524,8 +625,28 @@ void command(const char* s) {
   else if (sscanf(s, "mad %x", &a) == 1) g_madctl = uint8_t(a);
   else if (sscanf(s, "tmap %d %d %d", &a, &b, &c) == 3) { g_tswap = a; g_tfx = b; g_tfy = c; }
   else if (strcmp(s, "mirror") == 0) g_mirror = !g_mirror;
+  else if (strcmp(s, "cal") == 0) {
+    g_cal_step = 0;
+    g_sum_x = g_sum_y = 0, g_sum_n = 0;
+    cal_draw();
+    printf("cal: poke the dots on the screen\n");
+    return;
+  }
+  else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
   else if (strcmp(s, "scan") == 0) { touch_scan(); return; }
   else if (strcmp(s, "probe") == 0) { radar_probe(); return; }
+  else if (sscanf(s, "bl %d", &a) == 1) {  // 0 = off, 100 = steady on (no PWM), else PWM %
+    if (a <= 0 || a >= 100) {
+      gpio_init(pins::kLcdBl);
+      gpio_set_dir(pins::kLcdBl, GPIO_OUT);
+      gpio_put(pins::kLcdBl, a >= 100);
+    } else {
+      gpio_set_function(pins::kLcdBl, GPIO_FUNC_PWM);
+      backlight_init(unsigned(a));
+    }
+    printf("backlight %d\n", a);
+    return;
+  }
   else if (sscanf(s, "i2c %d", &a) == 1) { printf("i2c now %u Hz\n", i2c_set_baudrate(i2c0, a)); return; }
   else if (strcmp(s, "tpins") == 0) {
     // Line levels of the four touch wires: with pull-ups, then with pull-downs.
