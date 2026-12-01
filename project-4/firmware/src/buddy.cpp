@@ -128,6 +128,10 @@ void push(int x, int y, int w, int h) {
   if (x + w > W) w = W - x;
   if (y + h > H) h = H - y;
   if (w <= 0 || h <= 0) return;
+  // On Kyle's panel a window that starts away from column 0 never reaches the glass (the
+  // mini radar at x=200 stayed frozen while x=0 pushes worked). Always start at column 0.
+  w += x;
+  x = 0;
   const int x1 = x + w - 1, y1 = y + h - 1;
   lcd_cmd_bytes(0x2A, {uint8_t(x >> 8), uint8_t(x), uint8_t(x1 >> 8), uint8_t(x1)});
   lcd_cmd_bytes(0x2B, {uint8_t(y >> 8), uint8_t(y), uint8_t(y1 >> 8), uint8_t(y1)});
@@ -1017,6 +1021,48 @@ void command(const char* s) {
     return;
   }
   else if (strcmp(s, "caloff") == 0) g_tcal_on = false;
+  else if (strcmp(s, "ptest2") == 0) {
+    // Four blocks, 3 s each, each pushed on its own: which ones reach the glass?
+    struct B { int x, y, w, h; uint16_t c; const char* name; };
+    const B bs[4] = {{0, 60, 120, 120, RED, "1 red: left edge"},
+                     {150, 60, 120, 120, GREEN, "2 green: x=150"},
+                     {300, 60, 120, 120, BLUE, "3 blue: x=300"},
+                     {0, 200, 480, 60, WHITE, "4 white: full width"}};
+    for (const B& b : bs) {
+      fill(b.x, b.y, b.w, b.h, b.c);
+      push(b.x, b.y, b.w, b.h);
+      printf("ptest2 %s\n", b.name);
+      for (int ms = 0; ms < 3000; ms += 50) { sleep_ms(50); watchdog_update(); }
+    }
+    g_redraw_all = true;
+    return;
+  }
+  else if (strcmp(s, "ptest") == 0) {  // flash the mini radar panel with the normal push()
+    for (int i = 0; i < 8; ++i) {
+      fill(kEyesW, kBarH, kCW - kEyesW, H - kBarH, i % 2 ? BLUE : RED);
+      push(kEyesW, kBarH, kCW - kEyesW, H - kBarH);
+      for (int ms = 0; ms < 500; ms += 50) { sleep_ms(50); watchdog_update(); }
+    }
+    g_redraw_all = true;
+    printf("ptest done\n");
+    return;
+  }
+  else if (strcmp(s, "snap") == 0) {
+    // Half-resolution copy of the frame buffer: "SNAP w h", then one hex line per row of
+    // RGB565 pixels (as stored: byte-swapped), then "SNAP END".
+    printf("SNAP %d %d\n", W / 2, H / 2);
+    static char line[W / 2 * 4 + 2];
+    for (int y = 0; y < H; y += 2) {
+      char* o = line;
+      for (int x = 0; x < W; x += 2) o += sprintf(o, "%04x", g_fb[y * W + x]);
+      *o++ = '\n';
+      *o = 0;
+      fputs(line, stdout);
+      watchdog_update();
+    }
+    printf("SNAP END\n");
+    return;
+  }
   else if (sscanf(s, "eyes %d", &a) == 1) {
     g_eyes_full = a != 0;
     g_redraw_all = true;
