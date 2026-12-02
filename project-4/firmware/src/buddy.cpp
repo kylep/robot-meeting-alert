@@ -377,22 +377,19 @@ void test_pattern(bool reverse = false) {
   push(0, 0, W, H);
 }
 
-constexpr int kBarH = 26;
+constexpr int kBarH = 0;  // the old title bar is gone; views start at the top
 constexpr int kEyesW = 200;
 
 uint32_t g_fps = 0;  // radar frames in the last second
 
 uint16_t g_bar = BAR;  // meeting-state colour, set by main
 
-void draw_bar() {
-  fill(0, 0, W, kBarH, g_bar);
-  text(6, 5, "DESK BUDDY", 2, WHITE);
-  bool radar_ok = now_ms() - g_frame_at < 1500;
-  char s[24];
-  snprintf(s, sizeof s, radar_ok ? "RADAR %2lu/s" : "RADAR --", (unsigned long)g_fps);
-  text(174, 5, s, 2, radar_ok ? GREEN : RED);
-  text(W - 4 - 8 * 16, 5, g_touch_addr >= 0 ? "TOUCH OK" : "TOUCH --", 2,
-       g_touch_addr >= 0 ? GREEN : RED);
+// Meeting alerts: a dot in the top-left corner in the light's colour (dim ring when quiet).
+constexpr int kDotX = 10, kDotY = 10, kDotR = 7, kDotBox = 20;
+void draw_meeting_dot() {
+  fill(0, 0, kDotBox, kDotBox, BG);
+  disc(kDotX, kDotY, kDotR, g_bar == BAR ? rgb(50, 56, 72) : WHITE);
+  disc(kDotX, kDotY, kDotR - 2, g_bar == BAR ? BG : g_bar);
 }
 
 uint32_t g_blink_at = 0;
@@ -648,7 +645,7 @@ void draw_targets(const Scope& s, int x0, int w, bool big) {
                  t.y_mm / 1000.0f);
     }
     if (inside(x, y, big ? 10 : 8)) disc(x, y, big ? 10 : 8, kDot[i]);
-    text(x0 + 8, kBarH + 8 + i * 14, str, 1, kDot[i]);
+    text(x0 + (x0 < kDotBox ? 26 : 8), kBarH + 8 + i * 14, str, 1, kDot[i]);
   }
 }
 
@@ -673,15 +670,15 @@ void draw_heat() {
     to_px(kBig, lateral(t), t.y_mm, x, y);
     if (x > 10 && x < kCW - 10 && y > kBarH + 10) ring(x, y, 8, 6, WHITE);
   }
-  text(8, kBarH + 8, "WHERE PEOPLE HAVE BEEN", 1, WHITE);
-  text(8, kBarH + 20, "fades over a few minutes", 1, DIM);
+  text(26, kBarH + 8, "WHERE PEOPLE HAVE BEEN", 1, WHITE);
+  text(26, kBarH + 20, "fades over a few minutes", 1, DIM);
 }
 
 void draw_graph() {
   fill(0, kBarH, kCW, H - kBarH, BG);
   struct Panel { const char* title; int16_t (*d)[kHist]; int y0; };
-  const Panel panels[2] = {{"SIDE TO SIDE  (up = right)", g_hs, kBarH + 4},
-                           {"DISTANCE  (up = farther)", g_ho, kBarH + 150}};
+  const Panel panels[2] = {{"SIDE TO SIDE  (up = right)", g_hs, kBarH + 22},
+                           {"DISTANCE  (up = farther)", g_ho, kBarH + 166}};
   constexpr int px0 = 44, ph = 136;
   for (const auto& p : panels) {
     fill(px0, p.y0, kHist, ph, rgb(22, 28, 44));
@@ -722,7 +719,7 @@ uint8_t g_raw[30];  // the last complete radar message, byte for byte
 
 void draw_raw() {
   fill(0, kBarH, kCW, H - kBarH, BG);
-  text(8, kBarH + 6, "WHAT THE RADAR SENDS", 2, WHITE);
+  text(26, kBarH + 6, "WHAT THE RADAR SENDS", 2, WHITE);
   text(8, kBarH + 30, "#  SIDE   OUT SPEED  RES", 2, DIM);
   bool fresh = now_ms() - g_frame_at < 1500;
   for (int i = 0; i < 3; ++i) {
@@ -1044,9 +1041,9 @@ void box(const Btn& b, uint16_t bg, uint16_t edge) {
 
 void draw_menu() {
   fill(0, kBarH, kCW, H - kBarH, BG);
-  draw_controller(40, kBarH + 26, 2);
-  text(88, kBarH + 10, "ZONE DASH", 3, YELLOW);
-  text(90, kBarH + 38, "run into the glowing side!", 1, WHITE);
+  draw_controller(52, kBarH + 30, 2);
+  text(100, kBarH + 14, "ZONE DASH", 3, YELLOW);
+  text(102, kBarH + 42, "run into the glowing side!", 1, WHITE);
   char s[16];
   for (int i = 0; i < 3; ++i) {
     bool on = i == len;
@@ -1115,9 +1112,9 @@ void draw_field(uint32_t t) {
     }
   // Score, stop button, time left.
   char s[16];
-  text(8, kBarH + 4, "SCORE", 1, DIM);
+  text(26, kBarH + 4, "SCORE", 1, DIM);
   snprintf(s, sizeof s, "%d", score);
-  text(8, kBarH + 14, s, 3, WHITE);
+  text(26, kBarH + 14, s, 3, WHITE);
   box(kStop, rgb(26, 32, 50), rgb(60, 66, 84));
   ctext(kStop.x + kStop.w / 2, kStop.y + 10, "STOP", 1, DIM);
   if (st == COUNT) {
@@ -1336,7 +1333,7 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   }
   g_was_down = down;
 
-  uint16_t bar = (r | g | b) ? rgb(r / 3, g / 3, b / 3) : BAR;
+  uint16_t bar = (r | g | b) ? rgb(r, g, b) : BAR;
   bool bar_changed = bar != g_bar;
   g_bar = bar;
   if (t >= g_next_bar) {
@@ -1364,7 +1361,6 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     bool content = g_redraw_all || ring_now || g_ring_shown ||
                    (g_mode != SETTINGS && g_mode != GAME && g_radar_dirty) ||
                    (g_mode == GAME && (game::dirty || game::animating()));
-    draw_bar();
     if (g_redraw_all) draw_sidebar();
     int band_y = 0, band_h = 0;
     static int last_face_key = -2;
@@ -1391,6 +1387,7 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       ring(g_tx, g_ty, 26, 20, YELLOW);
       disc(g_tx, g_ty, 4, YELLOW);
     }
+    draw_meeting_dot();  // last, so views never cover it
     if (g_redraw_all || (g_mode == FACE && (ring_now || g_ring_shown))) {
       push(0, 0, W, H);
       g_redraw_all = false;
@@ -1409,12 +1406,13 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
         mini_pending = false;
         next_mini = t + 250;
       } else {
-        push(0, band_y, fw, band_h);  // just the eyes
+        // Just the eyes; stretched up to the top when the meeting dot changed (one push).
+        if (bar_changed) push(0, 0, fw, band_y + band_h);
+        else push(0, band_y, fw, band_h);
       }
-      if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
     } else {
       if (content) push(0, kBarH, kCW, H - kBarH);
-      if (bar_changed || t + interval >= g_next_bar) push(0, 0, W, kBarH);
+      else if (bar_changed) push(0, 0, kDotBox, kDotBox);
     }
     g_ring_shown = ring_now;
     last_face_key = g_mode == FACE ? g_face_key : -2;
