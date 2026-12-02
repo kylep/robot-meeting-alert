@@ -431,11 +431,11 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   float a = 1.0f - std::exp(-(dt > 0.2f ? 0.2f : dt) / 0.2f);
   g_px += (want_x * 20 - g_px) * a;
   g_py += (want_y * 10 - g_py) * a;
-  // Blink on a clock, not per frame (the frame rate varies): every 15-30 s, ~22 s on average.
+  // Blink on a clock, not per frame (the frame rate varies): every 20-40 s, ~30 s on average.
   static uint32_t next_blink = 20000;
   if (int32_t(t - next_blink) >= 0) {
     g_blink_at = t, ++g_dbg_blinks;
-    next_blink = t + 15000 + get_rand_32() % 15000;
+    next_blink = t + 20000 + get_rand_32() % 20000;
   }
   if (asleep) ++g_dbg_asleep;
   bool blink = t - g_blink_at < 150;
