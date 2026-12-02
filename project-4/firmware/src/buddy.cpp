@@ -386,7 +386,9 @@ uint16_t g_bar = BAR;  // meeting-state colour, set by main
 
 // Meeting alerts: a dot in the top-left corner in the light's colour (dim ring when quiet).
 constexpr int kDotX = 10, kDotY = 10, kDotR = 7, kDotBox = 20;
+bool g_dot_on = true;  // setting: show the meeting dot
 void draw_meeting_dot() {
+  if (!g_dot_on) return;
   fill(0, 0, kDotBox, kDotBox, BG);
   if (g_bar == BAR) {  // quiet: a faint ring
     disc(kDotX, kDotY, kDotR, rgb(50, 56, 72));
@@ -764,6 +766,7 @@ void draw_gear(int cx, int cy, int r, uint16_t c, uint16_t hole) {
 struct Btn { int x, y, w, h; };
 constexpr Btn kEyesHalf{150, 70, 120, 50}, kEyesFull{286, 70, 120, 50};
 constexpr Btn kMaxDown{150, 170, 60, 50}, kMaxUp{346, 170, 60, 50};
+constexpr Btn kDotOn{150, 252, 120, 44}, kDotOff{286, 252, 120, 44};
 
 bool hit(const Btn& b, int x, int y) { return x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h; }
 
@@ -793,7 +796,11 @@ void draw_settings() {
   snprintf(v, sizeof v, "%.1fm", g_max_mm / 1000.0f);
   text(278 - 12 * int(strlen(v)), 183, v, 3, WHITE);
   text(20, 230, "ignores anything farther away (0.5 to 6 m)", 1, DIM);
-  text(20, H - 16, "more settings coming soon", 1, DIM);
+  text(20, 258, "ALERT", 2, WHITE);
+  text(20, 276, "DOT", 2, WHITE);
+  draw_button(kDotOn, "ON", g_dot_on);
+  draw_button(kDotOff, "OFF", !g_dot_on);
+  text(20, H - 12, "meeting status dot in the top-left corner", 1, DIM);
 }
 
 // A game controller: grey body with grips, a D-pad on the left, red and blue buttons.
@@ -1305,6 +1312,8 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
           if (hit(kEyesFull, sx, sy)) g_eyes_full = true, g_redraw_all = true;
           if (hit(kMaxDown, sx, sy) && g_max_mm > kMaxMin) g_max_mm -= kMaxStep, g_redraw_all = true;
           if (hit(kMaxUp, sx, sy) && g_max_mm < kMaxMax) g_max_mm += kMaxStep, g_redraw_all = true;
+          if (hit(kDotOn, sx, sy)) g_dot_on = true, g_redraw_all = true;
+          if (hit(kDotOff, sx, sy)) g_dot_on = false, g_redraw_all = true;
         } else if ((g_mode == FACE && !g_eyes_full && sx >= kEyesW) || g_mode == BIG ||
                    g_mode == HEAT) {
           g_range = (g_range + 1) % 3;
