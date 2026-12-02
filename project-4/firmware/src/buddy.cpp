@@ -496,12 +496,18 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
       }
     }
   }
-  // Smile: the bottom part of a ring.
-  const int sr = int(45 * k), sw = int(5 * k), scx = w / 2, scy = full ? 190 : 195;
-  for (int dy = sr / 2; dy <= sr; ++dy)
-    for (int dx = -sr; dx <= sr; ++dx) {
-      int d2 = dx * dx + dy * dy;
-      if (d2 <= sr * sr && d2 >= (sr - sw) * (sr - sw)) g_fb[(scy + dy) * W + scx + dx] = WHITE;
+  // Smile: the bottom of an ellipse ring. Asleep it is small and shallow; it broadens and
+  // deepens as the eyes open (follows the lids, not blinks).
+  const int sr = int(45 * k), scx = w / 2, scy = full ? 190 : 195;
+  const int A = int(sr * (0.45f + 0.55f * open)), B = int(sr * (0.25f + 0.75f * open));
+  const int sw = int(k * (3.0f + 2.0f * open)) + 1;
+  const int sy0 = scy + sr / 2 - B / 2;  // keep the top of the smile where it was
+  for (int dy = B / 2; dy <= B; ++dy)
+    for (int dx = -A; dx <= A; ++dx) {
+      float o2 = float(dx * dx) / (A * A) + float(dy * dy) / (B * B);
+      float ia = float(A - sw), ib = float(B - sw);
+      float i2 = ia > 0 && ib > 0 ? float(dx * dx) / (ia * ia) + float(dy * dy) / (ib * ib) : 2;
+      if (o2 <= 1.0f && i2 >= 1.0f) g_fb[(sy0 + dy) * W + scx + dx] = WHITE;
     }
   // The zzz arrive one at a time, at 7, 8 and 9 seconds, then stay.
   const int nz = since < 7000 ? 0 : (since >= 9000 ? 3 : 1 + (since - 7000) / 1000);
@@ -513,8 +519,12 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   band_h = 2 * r + 4;
   // The zzz sit above the eyes. Repaint their area with the eyes while asleep and for a second
   // after waking, rather than trusting one full-screen push to wipe them.
-  static uint32_t zzz_until = 0;
+  static uint32_t zzz_until = 0, smile_until = 0;
+  static float last_open = -1;
   if (asleep) zzz_until = t + 1000;
+  if (std::fabs(open - last_open) > 0.001f) smile_until = t + 300;  // smile is changing
+  last_open = open;
+  if (int32_t(smile_until - t) > 0) band_h = scy + sr + 4 - band_y;  // reach down to the smile
   if (int32_t(zzz_until - t) > 0) {
     int top = cy - int(45 * k) - int(12 * k) * 2 - 4;
     band_h += band_y - top;
