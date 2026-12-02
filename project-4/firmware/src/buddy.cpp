@@ -1079,6 +1079,12 @@ void command(const char* s) {
     g_redraw_all = true;
     return;
   }
+  else if (strncmp(s, "spi ", 4) == 0) {  // "!spi 15": SPI clock in MHz, then redraw everything
+    int mhz = atoi(s + 4);
+    if (mhz >= 1 && mhz <= 62) printf("spi %u Hz\n", spi_set_baudrate(spi0, unsigned(mhz) * 1'000'000u));
+    g_redraw_all = true;
+    return;
+  }
   else if (strcmp(s, "ptest") == 0) {  // flash the mini radar panel with the normal push()
     for (int i = 0; i < 8; ++i) {
       fill(kEyesW, kBarH, kCW - kEyesW, H - kBarH, i % 2 ? BLUE : RED);
@@ -1300,6 +1306,11 @@ void command(const char* s) {
     for (int i = 0; i < 3; ++i) {
       const auto& tg = g_frame.t[i];
       if (tg.present && now_ms() - g_frame_at < 1500) printf("%d:(%d,%d) ", i + 1, tg.x_mm, tg.y_mm);
+    }
+    printf("| raw ");
+    for (int i = 0; i < 3; ++i) {
+      const auto& tg = g_frame_raw.t[i];
+      if (tg.present) printf("%d:(%d,%d) ", i + 1, tg.x_mm, tg.y_mm);
     }
     printf("\n");
     return;
