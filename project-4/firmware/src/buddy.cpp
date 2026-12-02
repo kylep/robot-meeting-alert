@@ -76,7 +76,9 @@ void lcd_apply_orientation() {
 }
 
 void lcd_init() {
-  spi_init(spi0, 30'000'000);
+  // 15 MHz, not 30: after the LEGO rebuild stretched the jumpers, 30 MHz updates stopped
+  // reaching the glass (the frame buffer was right, the panel kept old pictures).
+  spi_init(spi0, 15'000'000);
   gpio_set_function(pins::kLcdSck, GPIO_FUNC_SPI);
   gpio_set_function(pins::kLcdMosi, GPIO_FUNC_SPI);
   for (unsigned p : {pins::kLcdCs, pins::kLcdDc, pins::kLcdRst}) {
