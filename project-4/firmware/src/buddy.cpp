@@ -10,12 +10,14 @@
 
 #include "font8x8_basic.h"
 #include "hardware/clocks.h"
+#include "hardware/flash.h"
 #include "hardware/i2c.h"
 #include "hardware/irq.h"
 #include "hardware/pwm.h"
 #include "hardware/spi.h"
 #include "hardware/uart.h"
 #include "hardware/watchdog.h"
+#include "pico/flash.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "buddy.hpp"
@@ -468,9 +470,18 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
 // ---------------------------------------------------------------- views
 // A sidebar on the right picks what fills the rest of the screen.
 constexpr int kSideW = 48, kCW = W - kSideW;  // content width
-constexpr int kBtnH = (H - kBarH) / 6;
-enum Mode { FACE, BIG, HEAT, GRAPH, RAW, SETTINGS, kModes };
+// It shows kSideN buttons at a time between an up and a down arrow, which scroll the list.
+constexpr int kArrH = 24, kSideN = 5;
+constexpr int kBtnH = (H - kBarH - 2 * kArrH) / kSideN;
+enum Mode { FACE, BIG, HEAT, GAME, GRAPH, RAW, SETTINGS, kModes };
 int g_mode = FACE;
+int g_side_top = 0;  // first mode button shown in the sidebar
+
+void show_mode(int m) {  // switch view and scroll its button into sight
+  g_mode = m;
+  if (m < g_side_top) g_side_top = m;
+  if (m >= g_side_top + kSideN) g_side_top = m - kSideN + 1;
+}
 bool g_radar_dirty = true;  // a radar frame arrived since the last redraw
 
 // Radar scale: tap a radar view to cycle 1.5 m / 3 m / 6 m.
@@ -784,10 +795,34 @@ void draw_settings() {
   text(20, H - 16, "more settings coming soon", 1, DIM);
 }
 
+// A game controller: grey body with grips, a D-pad on the left, red and blue buttons.
+void draw_controller(int cx, int cy, int u) {
+  const uint16_t body = rgb(200, 205, 215), dark = rgb(40, 44, 60);
+  disc(cx - 11 * u, cy + 3 * u, 5 * u, body), disc(cx + 11 * u, cy + 3 * u, 5 * u, body);
+  disc(cx - 9 * u, cy, 6 * u, body), disc(cx + 9 * u, cy, 6 * u, body);
+  fill(cx - 9 * u, cy - 6 * u, 18 * u + 1, 12 * u + 1, body);
+  fill(cx - 13 * u, cy - u, 7 * u, 2 * u + 1, dark);      // D-pad
+  fill(cx - 10 * u, cy - 4 * u, 2 * u + 1, 7 * u + 1, dark);
+  disc(cx + 7 * u, cy + u, 2 * u, rgb(230, 60, 60));      // buttons
+  disc(cx + 11 * u, cy - 2 * u, 2 * u, rgb(70, 130, 255));
+}
+
+void chevron(int cx, int cy, bool up, uint16_t c) {
+  int d = up ? 1 : -1;
+  for (int k = 0; k < 3; ++k) {
+    line(cx - 10, cy + 4 * d + k, cx, cy - 5 * d + k, c);
+    line(cx, cy - 5 * d + k, cx + 10, cy + 4 * d + k, c);
+  }
+}
+
 void draw_sidebar() {
   fill(kCW, kBarH, kSideW, H - kBarH, rgb(10, 12, 20));
-  for (int i = 0; i < kModes; ++i) {
-    int y0 = kBarH + i * kBtnH, cx = kCW + kSideW / 2, cy = y0 + kBtnH / 2;
+  const int cx = kCW + kSideW / 2;
+  const uint16_t on = WHITE, off = rgb(50, 56, 72);
+  chevron(cx, kBarH + kArrH / 2 - 1, true, g_side_top > 0 ? on : off);
+  chevron(cx, H - kArrH / 2 - 1, false, g_side_top < kModes - kSideN ? on : off);
+  for (int i = g_side_top; i < g_side_top + kSideN && i < kModes; ++i) {
+    int y0 = kBarH + kArrH + (i - g_side_top) * kBtnH, cy = y0 + kBtnH / 2;
     uint16_t bg = i == g_mode ? rgb(50, 70, 130) : rgb(26, 32, 50);
     fill(kCW + 3, y0 + 3, kSideW - 6, kBtnH - 6, bg);
     switch (i) {
@@ -804,6 +839,7 @@ void draw_sidebar() {
         for (int k = 0; k < 9; ++k)
           fill(cx - 13 + (k % 3) * 9, cy - 13 + (k / 3) * 9, 8, 8, heat_colour((k * 5 % 9) / 8.0f));
         break;
+      case GAME: draw_controller(cx, cy, 1); break;
       case GRAPH: {
         const int zx[5] = {-16, -8, 0, 8, 16}, zy[5] = {8, -6, 4, -10, 0};
         for (int k = 0; k < 4; ++k) {
@@ -820,6 +856,312 @@ void draw_sidebar() {
 
 bool g_redraw_all = true, g_was_down = false, g_ring_shown = false;
 int g_tx = 0, g_ty = 0;
+int g_inject = 0, g_inject_x = 0, g_inject_y = 0;  // !tap x y: a pretend touch
+
+// ---------------------------------------------------------------- sound effects
+// A short tune for the buzzer (hz 0 = a rest). main.cpp asks sound_hz() every loop.
+struct Note { uint16_t hz, ms; };
+Note g_notes[8];
+int g_note_n = 0, g_note_i = 0;
+uint32_t g_note_end = 0;
+
+void play(std::initializer_list<Note> ns) {
+  g_note_n = 0;
+  for (const Note& n : ns)
+    if (g_note_n < 8) g_notes[g_note_n++] = n;
+  g_note_i = 0;
+  g_note_end = 0;  // starts on the next sound_hz()
+}
+
+bool playing() { return g_note_i < g_note_n; }
+
+// ---------------------------------------------------------------- game: ZONE DASH
+// One side of the radar fan glows. Run into it to score, then the next side lights up.
+// A side only counts once it has been empty, so standing still never scores: if you are
+// already in the new zone, step out and jump back in. Grab it within 2 s for +2.
+namespace game {
+enum State { MENU, COUNT, PLAY, OVER };
+State st = MENU;
+constexpr int kLenS[3] = {30, 60, 120};
+constexpr const char* kLenLbl[3] = {"30s", "1m", "2m"};
+constexpr int kColX[3] = {80, 216, 352};
+constexpr Btn kLen[3] = {{24, 86, 112, 44}, {160, 86, 112, 44}, {296, 86, 112, 44}};
+constexpr Btn kClear[3] = {{40, 186, 80, 26}, {176, 186, 80, 26}, {312, 186, 80, 26}};
+constexpr Btn kStart{116, 228, 200, 54};
+constexpr Btn kStop{176, kBarH + 6, 80, 28};
+constexpr int kFastMs = 2000;
+
+int len = 0;                 // chosen time option
+uint16_t best[3] = {};       // high score per time option (kept in flash)
+int score = 0, last_gain = 0, zone = 1, flash_zone = 0, empty_frames = 0, last_sec = -1;
+int clear_ask = -1;          // the clear button waiting for a second tap ("sure?")
+bool armed = false, new_best = false, save_pending = false, dirty = true;
+uint32_t t0 = 0, end_at = 0, zone_at = 0, armed_at = 0, flash_until = 0, over_at = 0,
+         clear_until = 0;
+
+// High scores live in the second-to-last flash sector (the last one holds Wi-Fi settings).
+constexpr uint32_t kScoresOffset = PICO_FLASH_SIZE_BYTES - 2 * FLASH_SECTOR_SIZE;
+constexpr uint32_t kMagic = 0x5A445348;  // "ZDSH"
+struct Saved { uint32_t magic; uint16_t best[3]; uint16_t check; };
+
+uint16_t checksum(const Saved& v) { return uint16_t(~(v.best[0] + v.best[1] * 3 + v.best[2] * 7)); }
+
+void load() {
+  Saved v;
+  memcpy(&v, reinterpret_cast<const void*>(XIP_BASE + kScoresOffset), sizeof v);
+  if (v.magic == kMagic && v.check == checksum(v)) memcpy(best, v.best, sizeof best);
+}
+
+void flash_write(void* page) {
+  flash_range_erase(kScoresOffset, FLASH_SECTOR_SIZE);
+  flash_range_program(kScoresOffset, static_cast<const uint8_t*>(page), FLASH_PAGE_SIZE);
+}
+
+void save() {
+  static uint8_t page[FLASH_PAGE_SIZE];
+  memset(page, 0xFF, sizeof page);
+  Saved v{kMagic, {best[0], best[1], best[2]}, 0};
+  v.check = checksum(v);
+  memcpy(page, &v, sizeof v);
+  watchdog_enable(2000, true);  // a sector erase can take up to ~400 ms
+  int rc = flash_safe_execute(flash_write, page, 100);
+  watchdog_enable(500, true);
+  printf("game: scores %u %u %u saved rc=%d\n", best[0], best[1], best[2], rc);
+}
+
+// Which third of the fan a target is in: -1 left, 0 middle, +1 right (as drawn).
+int third(const rma4::Target& t) {
+  float side = lateral(t), out = float(t.y_mm);
+  if (out <= 0) return 0;
+  return side < -0.364f * out ? -1 : (side > 0.364f * out ? 1 : 0);  // tan 20°
+}
+
+bool busy(int z) {
+  if (now_ms() - g_frame_at > 1500) return false;
+  for (const auto& t : g_frame.t)
+    if (t.present && third(t) == z) return true;
+  return false;
+}
+
+void new_zone(uint32_t t) {
+  // Usually the other side (run!), sometimes the same one (out and back in).
+  zone = get_rand_32() % 10 < 7 ? -zone : zone;
+  armed = false;
+  empty_frames = 0;
+  zone_at = t;
+}
+
+void stop() {
+  if (st == COUNT || st == PLAY) g_note_n = 0;
+  st = MENU;
+  dirty = true;
+}
+
+void finish(uint32_t t) {
+  st = OVER;
+  over_at = t;
+  new_best = score > best[len];
+  if (new_best) {
+    best[len] = uint16_t(score);
+    save_pending = true;
+    play({{1047, 120}, {1319, 120}, {1568, 120}, {2093, 400}});
+  } else {
+    play({{784, 160}, {659, 160}, {523, 320}});
+  }
+}
+
+void tap(int x, int y, uint32_t t) {
+  dirty = true;
+  if (st == MENU) {
+    for (int i = 0; i < 3; ++i) {
+      if (hit(kLen[i], x, y)) len = i;
+      if (hit(kClear[i], x, y)) {
+        if (clear_ask == i && int32_t(clear_until - t) > 0) {
+          best[i] = 0, save_pending = true, clear_ask = -1;
+        } else {
+          clear_ask = i, clear_until = t + 3000;
+        }
+      }
+    }
+    if (hit(kStart, x, y)) st = COUNT, t0 = t, score = 0, last_sec = -1, clear_ask = -1;
+  } else if (st == COUNT || st == PLAY) {
+    if (hit(kStop, x, y)) stop();
+  } else if (st == OVER && t - over_at > 1500) {
+    st = MENU;
+  }
+}
+
+void update(uint32_t t, bool radar_new) {
+  if (clear_ask >= 0 && int32_t(t - clear_until) >= 0) clear_ask = -1, dirty = true;
+  if (st == COUNT) {
+    int sec = int((t - t0) / 1000);
+    if (sec != last_sec) {
+      last_sec = sec;
+      if (sec < 3) {
+        play({{660, 150}});
+      } else {
+        play({{1320, 350}});
+        st = PLAY;
+        end_at = t + kLenS[len] * 1000u;
+        last_sec = -1;
+        zone = get_rand_32() & 1 ? 1 : -1;  // first zone: either side
+        armed = false, empty_frames = 0, zone_at = t;
+      }
+    }
+  } else if (st == PLAY) {
+    int32_t left = int32_t(end_at - t);
+    if (left <= 0) return finish(t);
+    int ls = (left + 999) / 1000;
+    if (ls <= 5 && ls != last_sec) last_sec = ls, play({{1000, 60}});  // last five seconds
+    if (!radar_new) return;
+    bool in = busy(zone);
+    if (!armed) {
+      empty_frames = in ? 0 : empty_frames + 1;
+      if (empty_frames >= 3 && t - zone_at >= 300) armed = true, armed_at = t;
+    } else if (in) {
+      last_gain = t - armed_at < kFastMs ? 2 : 1;
+      score += last_gain;
+      flash_zone = zone, flash_until = t + 450;
+      if (last_gain == 2) play({{988, 60}, {1319, 60}, {1760, 120}});
+      else play({{988, 70}, {1319, 110}});
+      new_zone(t);
+    }
+  }
+  if (save_pending && !playing() && st != COUNT && st != PLAY) save_pending = false, save();
+}
+
+bool animating() { return st != MENU; }
+
+void ctext(int cx, int y, const char* s, int scale, uint16_t c) {
+  text(cx - 4 * scale * int(strlen(s)), y, s, scale, c);
+}
+
+void box(const Btn& b, uint16_t bg, uint16_t edge) {
+  fill(b.x, b.y, b.w, b.h, bg);
+  fill(b.x, b.y, b.w, 2, edge), fill(b.x, b.y + b.h - 2, b.w, 2, edge);
+  fill(b.x, b.y, 2, b.h, edge), fill(b.x + b.w - 2, b.y, 2, b.h, edge);
+}
+
+void draw_menu() {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  draw_controller(40, kBarH + 26, 2);
+  text(88, kBarH + 10, "ZONE DASH", 3, YELLOW);
+  text(90, kBarH + 38, "run into the glowing side!", 1, WHITE);
+  char s[16];
+  for (int i = 0; i < 3; ++i) {
+    bool on = i == len;
+    box(kLen[i], on ? rgb(50, 70, 130) : rgb(26, 32, 50), on ? WHITE : rgb(26, 32, 50));
+    ctext(kColX[i], kLen[i].y + 10, kLenLbl[i], 3, on ? WHITE : DIM);
+    ctext(kColX[i], 140, "BEST", 1, DIM);
+    snprintf(s, sizeof s, "%u", best[i]);
+    ctext(kColX[i], 152, s, 3, best[i] ? YELLOW : GREY);
+    bool ask = clear_ask == i;
+    box(kClear[i], ask ? rgb(150, 30, 30) : rgb(26, 32, 50), ask ? WHITE : rgb(60, 66, 84));
+    ctext(kColX[i], kClear[i].y + 9, ask ? "sure?" : "clear", 1, ask ? WHITE : DIM);
+  }
+  box(kStart, rgb(30, 150, 60), WHITE);
+  ctext(kStart.x + kStart.w / 2, kStart.y + 15, "START", 3, WHITE);
+  snprintf(s, sizeof s, "%.1fm", g_max_mm / 1000.0f);
+  char f[48];
+  snprintf(f, sizeof f, "play area: up to %s away (set in the gear)", s);
+  ctext(kCW / 2, H - 14, f, 1, DIM);
+}
+
+void draw_field(uint32_t t) {
+  const Scope& sc = kBig;
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  float p = 0.5f + 0.5f * std::sin(t * 0.009f);
+  bool scored = int32_t(flash_until - t) > 0;
+  int show = st != PLAY ? 9 : (scored ? flash_zone : zone);
+  uint16_t zc = scored ? rgb(60, 210, 90)
+                : armed ? rgb(uint8_t(150 + 105 * p), uint8_t(115 + 105 * p), uint8_t(20 + 30 * p))
+                        : rgb(95, 60, 32);
+  const int r = sc.r, half = r / 2;
+  for (int y = sc.oy - r; y < H; ++y) {
+    int dy = sc.oy - y;
+    if (dy <= 0 || y < kBarH) continue;
+    for (int x = 0; x < kCW; ++x) {
+      int dx = x - sc.ox;
+      if (dx * dx > 3 * dy * dy) continue;  // outside ±60°
+      int d2 = dx * dx + dy * dy;
+      if (d2 > r * r) continue;
+      int sec = dx < -0.364f * dy ? -1 : (dx > 0.364f * dy ? 1 : 0);
+      uint16_t c = sec == show ? zc : (sec == 0 ? rgb(20, 38, 30) : WEDGE);
+      if ((d2 >= (half - 1) * (half - 1) && d2 <= half * half) || d2 >= (r - 2) * (r - 2)) c = RING;
+      g_fb[y * W + x] = c;
+    }
+  }
+  for (int z : {-1, 1}) line(sc.ox, sc.oy, sc.ox + z * 82, sc.oy - 225, RING);  // ±20° dividers
+  if (st == PLAY) {  // label the lit zone
+    int lx = sc.ox + show * 96, ly = 196;
+    if (scored) {
+      ctext(lx, ly - 16, last_gain == 2 ? "+2" : "+1", 5, WHITE);
+      if (last_gain == 2) ctext(lx, ly + 28, "FAST!", 2, WHITE);
+    } else if (armed) {
+      ctext(lx, ly, "GO!", 3, rgb(50, 30, 0));
+    } else {
+      ctext(lx, ly - 6, "STEP OUT", 1, WHITE);
+      ctext(lx, ly + 6, "THEN IN!", 1, WHITE);
+    }
+  }
+  // Players: the radar's people, scaled so the fan edge is the max distance.
+  float k = float(r) / g_max_mm;
+  if (now_ms() - g_frame_at < 1500)
+    for (int i = 0; i < 3; ++i) {
+      const auto& tg = g_frame.t[i];
+      if (!tg.present) continue;
+      int x = sc.ox + int(lateral(tg) * k), y = sc.oy - int(tg.y_mm * k);
+      if (y > kBarH + 60 && x > 12 && x < kCW - 12) disc(x, y, 12, WHITE), disc(x, y, 9, kDot[i]);
+    }
+  // Score, stop button, time left.
+  char s[16];
+  text(8, kBarH + 4, "SCORE", 1, DIM);
+  snprintf(s, sizeof s, "%d", score);
+  text(8, kBarH + 14, s, 3, WHITE);
+  box(kStop, rgb(26, 32, 50), rgb(60, 66, 84));
+  ctext(kStop.x + kStop.w / 2, kStop.y + 10, "STOP", 1, DIM);
+  if (st == COUNT) {
+    int n = 3 - int((t - t0) / 1000);
+    snprintf(s, sizeof s, "%d", n < 1 ? 1 : n);
+    ctext(kCW / 2, 120, s, 8, WHITE);
+    ctext(kCW / 2, 196, "get ready...", 2, DIM);
+    return;
+  }
+  int32_t left = int32_t(end_at - t);
+  if (left < 0) left = 0;
+  int secs = (left + 999) / 1000;
+  snprintf(s, sizeof s, "%d:%02d", secs / 60, secs % 60);
+  bool hurry = secs <= 5;
+  text(kCW - 8 - 24 * int(strlen(s)), kBarH + 8, s, 3, hurry ? RED : WHITE);
+  int bw = int(int64_t(kCW - 16) * left / (kLenS[len] * 1000));
+  fill(8, kBarH + 40, kCW - 16, 6, rgb(30, 36, 56));
+  fill(8, kBarH + 40, bw, 6, hurry ? RED : rgb(60, 200, 90));
+}
+
+void draw_over(uint32_t t) {
+  fill(0, kBarH, kCW, H - kBarH, BG);
+  ctext(kCW / 2, kBarH + 14, "TIME'S UP!", 4, WHITE);
+  ctext(kCW / 2, 90, "SCORE", 2, DIM);
+  char s[24];
+  snprintf(s, sizeof s, "%d", score);
+  ctext(kCW / 2, 112, s, 7, YELLOW);
+  if (new_best) {
+    if ((t / 300) % 2 == 0) ctext(kCW / 2, 186, "NEW HIGH SCORE!", 3, rgb(255, 200, 40));
+  } else {
+    snprintf(s, sizeof s, "best: %u", best[len]);
+    ctext(kCW / 2, 190, s, 2, DIM);
+  }
+  draw_controller(kCW / 2, 240, 2);
+  if (t - over_at > 1500) ctext(kCW / 2, H - 22, "tap to go back", 2, DIM);
+}
+
+void draw(uint32_t t) {
+  if (st == MENU) draw_menu();
+  else if (st == OVER) draw_over(t);
+  else draw_field(t);
+  dirty = false;
+}
+}  // namespace game
 
 // ---------------------------------------------------------------- touch calibration
 // !cal shows five dots one at a time. Each poke is averaged over the time the finger is
@@ -906,8 +1248,17 @@ void init() {
   for (auto& row : g_hs) for (int16_t& v : row) v = kNone;
   for (auto& row : g_ho) for (int16_t& v : row) v = kNone;
   radar_init();
+  game::load();
   sleep_ms(700);  // test pattern on screen for about a second
   touch_scan();
+}
+
+uint16_t sound_hz(uint32_t t) {
+  if (!playing()) return 0;
+  if (g_note_end == 0) g_note_end = t + g_notes[0].ms;
+  while (g_note_i < g_note_n && int32_t(t - g_note_end) >= 0)
+    if (++g_note_i < g_note_n) g_note_end += g_notes[g_note_i].ms;
+  return playing() ? g_notes[g_note_i].hz : 0;
 }
 
 bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
@@ -922,6 +1273,8 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   bool tapped = false;
   int sx, sy, rx, ry;
   bool down = touch_read(sx, sy, rx, ry);
+  if (g_inject == 2) down = true, sx = g_inject_x, sy = g_inject_y, rx = ry = 0, g_inject = 1;
+  else if (g_inject == 1) down = false, g_inject = 0;  // lift the fake finger
   if (down) {
     g_tx = sx;
     g_ty = sy;
@@ -931,10 +1284,21 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       tapped = true;
       printf("tap raw=(%d,%d) screen=(%d,%d)\n", rx, ry, sx, sy);
       if (g_cal_step < 0 && sy >= kBarH) {
-        if (sx >= kCW) {  // sidebar button
-          int m = (sy - kBarH) / kBtnH;
-          g_mode = m < kModes ? m : kModes - 1;
+        if (sx >= kCW) {  // sidebar: scroll arrows or a mode button
+          if (sy < kBarH + kArrH) {
+            if (g_side_top > 0) --g_side_top;
+          } else if (sy >= H - kArrH) {
+            if (g_side_top < kModes - kSideN) ++g_side_top;
+          } else {
+            int m = g_side_top + (sy - kBarH - kArrH) / kBtnH;
+            if (m < kModes && m < g_side_top + kSideN) {
+              if (m != GAME) game::stop();
+              show_mode(m);
+            }
+          }
           g_redraw_all = true;
+        } else if (g_mode == GAME) {
+          game::tap(sx, sy, t);
         } else if (g_mode == SETTINGS) {
           if (hit(kEyesHalf, sx, sy)) g_eyes_full = false, g_redraw_all = true;
           if (hit(kEyesFull, sx, sy)) g_eyes_full = true, g_redraw_all = true;
@@ -984,6 +1348,7 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     memcpy(g_raw, g_raw_pending, sizeof g_raw);
     record_frame();
   }
+  game::update(t, radar_new);
   static uint32_t next_decay = 0;
   if (t >= next_decay) {  // heat map fades: about half gone after 2 minutes
     next_decay = t + 1000;
@@ -997,7 +1362,8 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
     g_next_frame = t + interval;
     bool ring_now = t < g_ring_until;
     bool content = g_redraw_all || ring_now || g_ring_shown ||
-                   (g_mode != SETTINGS && g_radar_dirty);
+                   (g_mode != SETTINGS && g_mode != GAME && g_radar_dirty) ||
+                   (g_mode == GAME && (game::dirty || game::animating()));
     draw_bar();
     if (g_redraw_all) draw_sidebar();
     int band_y = 0, band_h = 0;
@@ -1018,6 +1384,7 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
       case HEAT: if (content) draw_heat(); break;
       case GRAPH: if (content) draw_graph(); break;
       case RAW: if (content) draw_raw(); break;
+      case GAME: if (content) game::draw(t); break;
       default: if (content) draw_settings(); break;
     }
     if (ring_now) {
@@ -1131,8 +1498,14 @@ void command(const char* s) {
     printf("eyes %s\n", g_eyes_full ? "full" : "half");
     return;
   }
+  else if (sscanf(s, "tap %d %d", &g_inject_x, &g_inject_y) == 2) {
+    g_inject = 2;
+    printf("tap %d %d\n", g_inject_x, g_inject_y);
+    return;
+  }
   else if (sscanf(s, "mode %d", &a) == 1) {
-    g_mode = a >= 0 && a < kModes ? a : FACE;
+    if (g_mode == GAME && a != GAME) game::stop();
+    show_mode(a >= 0 && a < kModes ? a : FACE);
     g_redraw_all = true;
     printf("mode %d\n", g_mode);
     return;

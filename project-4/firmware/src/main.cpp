@@ -92,7 +92,11 @@ void apply_outputs() {
     }
   }
   rma3::Tone t = g_dev.tone();
-  if (t.hz == 0 && now_ms() < g_chirp_until) t = rma3::Tone{2200, 150};  // alerts win
+  if (t.hz == 0) {  // alerts win, then game sounds, then the touch chirp
+    uint16_t hz = buddy::sound_hz(now_ms());
+    if (hz) t = rma3::Tone{hz, 250};
+    else if (now_ms() < g_chirp_until) t = rma3::Tone{2200, 150};
+  }
   if (t.hz != g_tone.hz || t.duty_permille != g_tone.duty_permille) {
     g_tone = t;
     buzzer_set(t);
