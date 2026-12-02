@@ -452,12 +452,21 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
     g_px = lost_x * e, g_py = lost_y * e;
   }
   // How open the eyes are, 1 = wide. Drowsy from kDrowsyMs, shut at kSleepMs. Seeing
-  // someone again pops them open in about a tenth of a second.
-  static float open = 0;
+  // someone again plays that backwards: the lids open over half a second, slow-fast-slow.
+  static float open = 0, wake_from = 0;
+  static uint32_t wake_at = 0;
+  static bool waking = false;
   float want_open = 1.0f - smooth(float(since - int32_t(kDrowsyMs)) / (kSleepMs - kDrowsyMs));
   if (since == INT32_MAX) want_open = 0;
-  if (want_open > open) open += (want_open - open) * (1.0f - std::exp(-(dt > 0.2f ? 0.2f : dt) / 0.04f));
-  else open = want_open;
+  if (want_open > open + 0.01f && !waking) waking = true, wake_from = open, wake_at = t;
+  if (waking && want_open > open - 0.01f) {
+    float u = float(t - wake_at) / 500.0f;
+    open = wake_from + (want_open - wake_from) * smooth(u);
+    if (u >= 1) waking = false;
+  } else {
+    waking = false;
+    open = want_open;
+  }
   // Blink on a clock, not per frame (the frame rate varies): every 20-40 s, ~30 s on average.
   static uint32_t next_blink = 20000;
   if (int32_t(t - next_blink) >= 0) {
@@ -494,8 +503,10 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
       int d2 = dx * dx + dy * dy;
       if (d2 <= sr * sr && d2 >= (sr - sw) * (sr - sw)) g_fb[(scy + dy) * W + scx + dx] = WHITE;
     }
+  // The zzz arrive one at a time, at 7, 8 and 9 seconds, then stay.
+  const int nz = since < 7000 ? 0 : (since >= 9000 ? 3 : 1 + (since - 7000) / 1000);
   if (asleep)
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < nz; ++i)
       text(ex[1] - int(25 * k) + int(20 * k) * i, cy - int(45 * k) - int(12 * k) * i, "z",
            full ? 3 : 2, DIM);
   band_y = cy - r - 2;
