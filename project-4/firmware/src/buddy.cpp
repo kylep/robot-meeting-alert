@@ -438,7 +438,7 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
     next_blink = t + 20000 + get_rand_32() % 20000;
   }
   if (asleep) ++g_dbg_asleep;
-  bool blink = t - g_blink_at < 150;
+  bool blink = t - g_blink_at < 100;
   for (int cx : ex) {
     if (asleep || blink) {
       fill(cx - r, cy - 3, 2 * r, 6, WHITE);
