@@ -388,8 +388,12 @@ uint16_t g_bar = BAR;  // meeting-state colour, set by main
 constexpr int kDotX = 10, kDotY = 10, kDotR = 7, kDotBox = 20;
 void draw_meeting_dot() {
   fill(0, 0, kDotBox, kDotBox, BG);
-  disc(kDotX, kDotY, kDotR, g_bar == BAR ? rgb(50, 56, 72) : WHITE);
-  disc(kDotX, kDotY, kDotR - 2, g_bar == BAR ? BG : g_bar);
+  if (g_bar == BAR) {  // quiet: a faint ring
+    disc(kDotX, kDotY, kDotR, rgb(50, 56, 72));
+    disc(kDotX, kDotY, kDotR - 2, BG);
+  } else {
+    disc(kDotX, kDotY, kDotR, g_bar);
+  }
 }
 
 uint32_t g_blink_at = 0;
@@ -1333,7 +1337,10 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   }
   g_was_down = down;
 
-  uint16_t bar = (r | g | b) ? rgb(r, g, b) : BAR;
+  // Full brightness: scale the light's colour so its strongest channel is 255 (a dim or
+  // breathing red still shows as 255,0,0).
+  uint8_t mx = r > g ? (r > b ? r : b) : (g > b ? g : b);
+  uint16_t bar = mx ? rgb(uint8_t(r * 255 / mx), uint8_t(g * 255 / mx), uint8_t(b * 255 / mx)) : BAR;
   bool bar_changed = bar != g_bar;
   g_bar = bar;
   if (t >= g_next_bar) {
