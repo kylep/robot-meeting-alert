@@ -402,9 +402,11 @@ uint32_t g_blink_at = 0;
 uint32_t g_dbg_frames = 0, g_dbg_rpush = 0, g_dbg_blinks = 0, g_dbg_asleep = 0;
 float g_px = 0, g_py = 0;  // smoothed pupil offset
 
-bool g_eyes_full = false;  // setting: eyes fill the screen (no mini radar)
+bool g_eyes_full = true;  // setting: eyes fill the screen (no mini radar)
 int g_face_key = -1;       // changes when the face needs a full repaint (sleep, words)
-constexpr uint32_t kSleepMs = 5000;  // nobody seen for this long: eyes close
+constexpr uint32_t kDrowsyMs = 2000;  // nobody seen for this long: lids start to droop
+constexpr uint32_t kSleepMs = 6000;   // ...and by now they are shut (zzz)
+constexpr uint32_t kReturnMs = 1000;  // lost someone: the pupils glide home over this long
 
 // Draws the face into x 0..w. Returns the band that changes every frame (the eyes) in
 // band_y / band_h; when the rest of the face changes too, g_face_key changes.
@@ -419,7 +421,8 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   for (const auto& tg : g_frame.t)
     if (n && tg.present && (!near || tg.y_mm < near->y_mm)) near = &tg;
   // Signed difference: g_seen_at can be a little later than t.
-  bool asleep = g_seen_at == 0 || int32_t(t - g_seen_at) > int32_t(kSleepMs);
+  const int32_t since = g_seen_at == 0 ? INT32_MAX : int32_t(t - g_seen_at);
+  bool asleep = since >= int32_t(kSleepMs);
   float want_x = 0, want_y = 0;
   if (near) {
     float ang = std::atan2(lateral(*near), float(near->y_mm > 1 ? near->y_mm : 1));
@@ -434,8 +437,27 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   float dt = (t - last_t) / 1000.0f;
   last_t = t;
   float a = 1.0f - std::exp(-(dt > 0.2f ? 0.2f : dt) / 0.2f);
-  g_px += (want_x * 20 - g_px) * a;
-  g_py += (want_y * 10 - g_py) * a;
+  auto smooth = [](float u) { u = u < 0 ? 0 : (u > 1 ? 1 : u); return u * u * (3 - 2 * u); };
+  static bool tracking = false;
+  static float lost_x = 0, lost_y = 0;
+  static uint32_t lost_at = 0;
+  if (near) {
+    tracking = true;
+    g_px += (want_x * 20 - g_px) * a;
+    g_py += (want_y * 10 - g_py) * a;
+  } else {
+    // Lost them: glide home from where the eyes were, slow-fast-slow, over kReturnMs.
+    if (tracking) tracking = false, lost_x = g_px, lost_y = g_py, lost_at = t;
+    float e = 1.0f - smooth(float(t - lost_at) / kReturnMs);
+    g_px = lost_x * e, g_py = lost_y * e;
+  }
+  // How open the eyes are, 1 = wide. Drowsy from kDrowsyMs, shut at kSleepMs. Seeing
+  // someone again pops them open in about a tenth of a second.
+  static float open = 0;
+  float want_open = 1.0f - smooth(float(since - int32_t(kDrowsyMs)) / (kSleepMs - kDrowsyMs));
+  if (since == INT32_MAX) want_open = 0;
+  if (want_open > open) open += (want_open - open) * (1.0f - std::exp(-(dt > 0.2f ? 0.2f : dt) / 0.04f));
+  else open = want_open;
   // Blink on a clock, not per frame (the frame rate varies): every 20-40 s, ~30 s on average.
   static uint32_t next_blink = 20000;
   if (int32_t(t - next_blink) >= 0) {
@@ -444,14 +466,25 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   }
   if (asleep) ++g_dbg_asleep;
   bool blink = t - g_blink_at < 100;
+  const float o = blink ? 0.0f : open;
+  // Lids: keep the rows within hh of the middle, so the circle collapses from top and bottom
+  // into a slit. Sleepy pupils sink a little.
+  const int hh = 3 + int((r - 3) * o);
   for (int cx : ex) {
-    if (asleep || blink) {
-      fill(cx - r, cy - 3, 2 * r, 6, WHITE);
-    } else {
-      int px = cx + int(g_px * k), py = cy + int(g_py * k);
-      disc(cx, cy, r, WHITE);
+    int px = cx + int(g_px * k), py = cy + int(g_py * k) + int((1.0f - o) * 8 * k);
+    disc(cx, cy, r, WHITE);
+    if (hh > 8) {  // nearly shut: a clean white slit, no pupil peeking through
       disc(px, py, int(17 * k), BLACK);
       disc(px + int(6 * k), py - int(6 * k), int(4 * k), WHITE);
+    }
+    if (hh < r) {
+      fill(cx - r - 1, cy - r - 1, 2 * r + 3, r + 1 - hh, BG);  // top lid
+      fill(cx - r - 1, cy + hh, 2 * r + 3, r + 2 - hh, BG);     // bottom lid
+      if (hh > 4) {  // a soft lid edge where the cut crosses the eye
+        int cw = int(std::sqrt(float(r * r - hh * hh)));
+        fill(cx - cw, cy - hh, 2 * cw + 1, 2, rgb(170, 176, 190));
+        fill(cx - cw, cy + hh - 2, 2 * cw + 1, 2, rgb(170, 176, 190));
+      }
     }
   }
   // Smile: the bottom part of a ring.
