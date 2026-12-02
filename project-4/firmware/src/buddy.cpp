@@ -500,6 +500,15 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
            full ? 3 : 2, DIM);
   band_y = cy - r - 2;
   band_h = 2 * r + 4;
+  // The zzz sit above the eyes. Repaint their area with the eyes while asleep and for a second
+  // after waking, rather than trusting one full-screen push to wipe them.
+  static uint32_t zzz_until = 0;
+  if (asleep) zzz_until = t + 1000;
+  if (int32_t(zzz_until - t) > 0) {
+    int top = cy - int(45 * k) - int(12 * k) * 2 - 4;
+    band_h += band_y - top;
+    band_y = top;
+  }
   g_face_key = (asleep ? 2 : 0) + (full ? 1 : 0);
 }
 
