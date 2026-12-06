@@ -19,3 +19,7 @@ add_test(NAME test_ld2450 COMMAND test_ld2450)
 add_executable(test_tracker test_tracker.cpp)
 target_link_libraries(test_tracker rma4_shared)
 add_test(NAME test_tracker COMMAND test_tracker)
+
+add_executable(test_pdm test_pdm.cpp)
+target_include_directories(test_pdm PRIVATE ${ROOT}/shared)
+add_test(NAME test_pdm COMMAND test_pdm)
