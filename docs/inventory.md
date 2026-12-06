@@ -1,5 +1,50 @@
 # Hardware inventory
 
+Everything Kyle has for the robot projects, by where it came from. "In use" notes
+follow the project 4 rewire plan (Desk Buddy Rewire page): GPn is the Pico GPIO
+number. Last updated 2026-12-06.
+
+## Desk buddy add-ons (Amazon.ca, Nov 2026)
+
+| Qty | Part | Notes |
+|----:|------|-------|
+| 1 | Hosyond 3.5" IPS capacitive touch screen, 480×320 ([B0CMD7Y55M](https://www.amazon.ca/dp/B0CMD7Y55M)) | ST7796U display (SPI) + FT6336U touch (I2C). In use: the buddy's face |
+| 1 | JMT HLK-LD2450 24 GHz radar ([B0CGNMCTRC](https://www.amazon.ca/dp/B0CGNMCTRC)) | Tracks up to 3 people. 2.0 mm pin header, no cable in the box. In use: UART0, GP0/GP1 |
+
+## Car parts (RobotShop CA, ordered 2026-12-01, $114.16)
+
+| Qty | Part | Notes |
+|----:|------|-------|
+| 2 | Dagu 65 mm wheel pair + TT 3–6 V DC gear motor (RB-Dag-129) | 4 wheels, 4 motors |
+| 2 | DFRobot TB6612FNG 2×1.2 A DC motor driver (RB-Dfr-804) | One per side; planned on GP2–GP5 |
+| 1 | Pololu 4-AA battery holder, 2×2 (RB-Pol-956) | Motors and servos only; disposable AAs for now |
+| 1 | DFRobot FPV nylon pan & tilt kit, no servos (RB-Dfr-623) | Carries the camera |
+| 3 | DFRobot micro servo (RB-Dfr-124) | Pan and tilt planned on GP26/GP27, one spare |
+| 1 | Elecrow digital MEMS mic breakout, SPH0641LU4H-1 (RB-Ecw-218) | PDM, 3.3 V only, bottom port (hole on the back). Header 3.3, GND, CLK, DATA, SEL. In use: CLK GP6, DATA GP7, SEL to ground |
+| 1 | M5Stack Timer Camera X, ESP32 + OV3660 | Streams to the laptop over Wi-Fi; own USB-C power. No wires to the Pico |
+| 1 | Adafruit 3" speaker, 4 Ω 3 W (RB-Ada-493) | Bare solder tabs. Needs an amp (none yet) |
+
+## Coming / to buy
+
+| Qty | Part | Notes |
+|----:|------|-------|
+| 12 | PAM8403 mini amp boards with volume knob (Amazon.ca) | Drives the 3" speaker from 5 V. Planned input GP28 (pin 34), ground pin 33 |
+| 1 | 10 nF ceramic capacitor ("103"), or an assortment | For the PWM filter into the amp. The kit has no capacitors |
+
+## Other gear
+
+- Soldering kit, with a tub of flux.
+- Assorted female-to-male jumpers (red, black, green, purple and others), bought
+  separately; the Freenove kit has only male-to-male.
+- 2 ESP32 boards, bought earlier for Wi-Fi room-mapping tests. Not used yet.
+- A 3D printer is due mid-December 2026 for the car's frame.
+
+## Off the board in the rewire
+
+Back in the Freenove box: the RGB LED and its three 220 Ω resistors, the
+potentiometer (knob). Still on the board: the active buzzer with an S8050, a 1N4001
+and a 1 kΩ (on GP8), and one push button (push-to-talk, on GP11).
+
 ## Freenove Basic Starter Kit for Raspberry Pi Pico (FNK0064)
 
 - Variant: Raspberry Pi Pico 2 W (RP2350, dual Arm Cortex-M33 / Hazard3
