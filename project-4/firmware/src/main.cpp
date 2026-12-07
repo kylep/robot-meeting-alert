@@ -1,6 +1,7 @@
-// Project 4: the desk buddy. Project 3's meeting alert (Wi-Fi, calendar, RGB
-// LED, buzzer; all behaviour in ../../project-3/shared/rma3) plus the touch
-// screen and radar (buddy.cpp). The knob is gone: volume is fixed for now.
+// Project 4: the desk buddy. Project 3's meeting alert (Wi-Fi, calendar,
+// buzzer; all behaviour in ../../project-3/shared/rma3) plus the touch screen
+// and radar (buddy.cpp). The knob and the RGB LED are gone: volume is fixed for
+// now, and the screen shows the meeting colour.
 #include <cstdio>
 #include <cstring>
 
@@ -23,13 +24,11 @@
 
 namespace {
 
-constexpr unsigned kLedPins[3] = {pins::kRed, pins::kGreen, pins::kBlue};
 constexpr uint16_t kPort = 4242;
 // Wi-Fi settings live in the last 4 KB sector of the 4 MB flash.
 constexpr uint32_t kFlashOffset = PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE;
 
 rma3::Device g_dev;
-uint16_t g_led[3] = {0, 0, 0};
 rma3::Tone g_tone;
 uint32_t g_chirp_until = 0;  // a short beep when the screen is touched
 // Where the knob would be: about 70 %, in raw ADC counts.
@@ -38,22 +37,6 @@ constexpr uint16_t kFixedKnobRaw = 2850;
 uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
 // ---------------------------------------------------------------- outputs
-
-// Common-anode RGB LED: a colour is on while its pin is LOW. Inverting the PWM
-// output makes level 65535 mean "fully on" and level 0 (pin high) "off".
-void led_init() {
-  for (unsigned pin : kLedPins) {
-    uint slice = pwm_gpio_to_slice_num(pin);
-    pwm_config cfg = pwm_get_default_config();
-    pwm_config_set_wrap(&cfg, 65535);  // 150 MHz / 65536 = ~2.3 kHz, no visible flicker
-    pwm_config_set_clkdiv_int(&cfg, 1);
-    pwm_config_set_output_polarity(&cfg, true, true);
-    pwm_init(slice, &cfg, false);
-    pwm_set_chan_level(slice, pwm_gpio_to_channel(pin), 0);
-  }
-  for (unsigned pin : kLedPins) pwm_set_enabled(pwm_gpio_to_slice_num(pin), true);
-  for (unsigned pin : kLedPins) gpio_set_function(pin, GPIO_FUNC_PWM);  // pins go high: off
-}
 
 void buzzer_init() {
   uint slice = pwm_gpio_to_slice_num(pins::kBuzzer);
@@ -84,13 +67,6 @@ void buzzer_set(const rma3::Tone& t) {
 }
 
 void apply_outputs() {
-  for (int ch = 0; ch < 3; ++ch) {
-    uint16_t level = g_dev.led_level(ch);
-    if (level != g_led[ch]) {
-      g_led[ch] = level;
-      pwm_set_chan_level(pwm_gpio_to_slice_num(kLedPins[ch]), pwm_gpio_to_channel(kLedPins[ch]), level);
-    }
-  }
   rma3::Tone t = g_dev.tone();
   if (t.hz == 0) {  // alerts win, then game sounds, then the touch chirp
     uint16_t hz = buddy::sound_hz(now_ms());
@@ -339,7 +315,6 @@ int main() {
   gpio_put(pins::kBuzzer, false);
   gpio_set_dir(pins::kBuzzer, GPIO_OUT);
 
-  led_init();
   buzzer_init();
   stdio_init_all();
   g_record = rma3::decode_record(flash_record());
@@ -367,9 +342,9 @@ int main() {
     }
     service();
     {
-      // The screen bar shows the light's colour (undo the LED's red balance).
-      uint32_t r = (g_led[0] >> 8) * 255u / rma3::Device::kDefaultBalance[0];
-      uint8_t g = g_led[1] >> 8, b = g_led[2] >> 8;
+      // The screen shows the colour the RGB LED used to (undo the LED's red balance).
+      uint32_t r = (g_dev.led_level(0) >> 8) * 255u / rma3::Device::kDefaultBalance[0];
+      uint8_t g = g_dev.led_level(1) >> 8, b = g_dev.led_level(2) >> 8;
       if (buddy::tick(now_ms(), r > 255 ? 255 : uint8_t(r), g, b)) g_chirp_until = now_ms() + 35;
     }
     for (int n = 0; n < 128; ++n) {  // bounded USB drain per iteration

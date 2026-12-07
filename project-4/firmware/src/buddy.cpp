@@ -185,12 +185,12 @@ void text(int x, int y, const char* s, int scale, uint16_t c) {
   }
 }
 
-// ---------------------------------------------------------------- touch (FT6336U over I2C0)
+// ---------------------------------------------------------------- touch (FT6336U over I2C1)
 int g_touch_addr = -1;
 uint32_t g_touches = 0;
 
 void touch_init() {
-  i2c_init(i2c0, 100'000);  // slow: the module's pull-ups are weak
+  i2c_init(i2c1, 100'000);  // slow: the module's pull-ups are weak
   gpio_set_function(pins::kTouchSda, GPIO_FUNC_I2C);
   gpio_set_function(pins::kTouchScl, GPIO_FUNC_I2C);
   gpio_pull_up(pins::kTouchSda);
@@ -216,7 +216,7 @@ void touch_scan() {
   printf("i2c scan:");
   for (int a = 0x08; a < 0x78; ++a) {
     uint8_t rx;
-    if (i2c_read_timeout_us(i2c0, a, &rx, 1, false, 3000) >= 0) {
+    if (i2c_read_timeout_us(i2c1, a, &rx, 1, false, 3000) >= 0) {
       printf(" 0x%02x", a);
       if (g_touch_addr < 0 || a == 0x38) g_touch_addr = a;
     }
@@ -228,8 +228,8 @@ void touch_scan() {
 bool touch_read(int& sx, int& sy, int& rawx, int& rawy) {
   if (g_touch_addr < 0) return false;
   uint8_t reg = 0x02, b[5];
-  if (i2c_write_timeout_us(i2c0, g_touch_addr, &reg, 1, true, 3000) != 1) return false;
-  if (i2c_read_timeout_us(i2c0, g_touch_addr, b, 5, false, 3000) != 5) return false;
+  if (i2c_write_timeout_us(i2c1, g_touch_addr, &reg, 1, true, 3000) != 1) return false;
+  if (i2c_read_timeout_us(i2c1, g_touch_addr, b, 5, false, 3000) != 5) return false;
   int n = b[0] & 0x0F;
   if (n < 1 || n > 2) return false;
   rawx = ((b[1] & 0x0F) << 8) | b[2];  // panel's own portrait axes: 0..319
@@ -254,9 +254,9 @@ constexpr uint32_t kRxSize = 2048;
 volatile uint8_t g_rxbuf[kRxSize];
 volatile uint32_t g_rx_head = 0, g_rx_tail = 0, g_rx_over = 0, g_rx_bytes = 0;
 
-void on_uart1() {
-  while (uart_is_readable(uart1)) {
-    uint8_t b = static_cast<uint8_t>(uart_get_hw(uart1)->dr);
+void on_uart0() {
+  while (uart_is_readable(uart0)) {
+    uint8_t b = static_cast<uint8_t>(uart_get_hw(uart0)->dr);
     uint32_t next = (g_rx_head + 1) % kRxSize;
     if (next == g_rx_tail) {
       ++g_rx_over;
@@ -269,22 +269,22 @@ void on_uart1() {
 }
 
 void radar_init() {
-  uart_init(uart1, 256000);
+  uart_init(uart0, 256000);
   gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
   gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
-  uart_set_format(uart1, 8, 1, UART_PARITY_NONE);
-  uart_set_hw_flow(uart1, false, false);
-  uart_set_fifo_enabled(uart1, true);
-  irq_set_exclusive_handler(UART1_IRQ, on_uart1);
-  irq_set_enabled(UART1_IRQ, true);
-  uart_set_irq_enables(uart1, true, false);
+  uart_set_format(uart0, 8, 1, UART_PARITY_NONE);
+  uart_set_hw_flow(uart0, false, false);
+  uart_set_fifo_enabled(uart0, true);
+  irq_set_exclusive_handler(UART0_IRQ, on_uart0);
+  irq_set_enabled(UART0_IRQ, true);
+  uart_set_irq_enables(uart0, true, false);
 }
 
 
 // Count signal edges on both radar wires (as plain inputs) for half a second,
 // to see which wire the radar is talking on.
 void radar_probe() {
-  uart_set_irq_enables(uart1, false, false);
+  uart_set_irq_enables(uart0, false, false);
   for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) {
     gpio_init(p);
     gpio_set_dir(p, GPIO_IN);
@@ -301,17 +301,17 @@ void radar_probe() {
       if (v[i] != last[i]) { ++edges[i]; last[i] = v[i]; }
     watchdog_update();  // 500 ms here would otherwise trip the 500 ms watchdog
   }
-  printf("probe: GP8 idle=%d edges=%lu | GP9 idle=%d edges=%lu\n", idle[0], (unsigned long)edges[0],
+  printf("probe: GP0 idle=%d edges=%lu | GP1 idle=%d edges=%lu\n", idle[0], (unsigned long)edges[0],
          idle[1], (unsigned long)edges[1]);
   // A line that follows a pull-down is floating: nothing is driving it.
   for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_pull_down(p);
   sleep_ms(5);
-  printf("probe: with pull-down GP8=%d GP9=%d (0 = floating, 1 = driven high)\n",
+  printf("probe: with pull-down GP0=%d GP1=%d (0 = floating, 1 = driven high)\n",
          gpio_get(pins::kRadarTx), gpio_get(pins::kRadarRx));
   for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_disable_pulls(p);
   gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
   gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
-  uart_set_irq_enables(uart1, true, false);
+  uart_set_irq_enables(uart0, true, false);
 }
 
 rma4::Ld2450Parser g_parser;
@@ -1594,13 +1594,13 @@ void command(const char* s) {
     // multi (0x0090) tracking, then end config (0x00FE). Prints the raw ACK bytes.
     bool set = sscanf(s, "rmode %d", &a) == 1;
     uint16_t cmd = !set ? 0x0091 : (a == 1 ? 0x0080 : 0x0090);
-    uart_set_irq_enables(uart1, false, false);
+    uart_set_irq_enables(uart0, false, false);
     auto send = [](uint16_t c, const uint8_t* v, int n) {
       uint8_t f[16] = {0xFD, 0xFC, 0xFB, 0xFA, uint8_t(2 + n), 0, uint8_t(c), uint8_t(c >> 8)};
       for (int i = 0; i < n; ++i) f[8 + i] = v[i];
       const uint8_t tail[4] = {0x04, 0x03, 0x02, 0x01};
       for (int i = 0; i < 4; ++i) f[8 + n + i] = tail[i];
-      uart_write_blocking(uart1, f, 12 + n);
+      uart_write_blocking(uart0, f, 12 + n);
     };
     auto dump = [](const char* what) {
       // Collect bytes for 150 ms and print only ACK frames (FD FC FB FA ...).
@@ -1608,7 +1608,7 @@ void command(const char* s) {
       int n = 0;
       absolute_time_t end = make_timeout_time_ms(150);
       while (!time_reached(end) && n < int(sizeof buf))
-        if (uart_is_readable(uart1)) buf[n++] = uart_getc(uart1);
+        if (uart_is_readable(uart0)) buf[n++] = uart_getc(uart0);
       watchdog_update();
       printf("rmode %s:", what);
       for (int i = 0; i + 3 < n; ++i)
@@ -1625,13 +1625,13 @@ void command(const char* s) {
     dump(set ? "set" : "query");
     send(0x00FE, nullptr, 0);
     dump("end");
-    uart_set_irq_enables(uart1, true, false);
+    uart_set_irq_enables(uart0, true, false);
     return;
   }
   else if (strcmp(s, "rpower") == 0) {
     // Stop the Pico's TX line from feeding the radar through its RX pin, then see whether
     // the radar's TX stays high. If it drops, the radar had no real 5 V supply.
-    uart_set_irq_enables(uart1, false, false);
+    uart_set_irq_enables(uart0, false, false);
     for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) {
       gpio_init(p);
       gpio_set_dir(p, GPIO_IN);
@@ -1639,13 +1639,13 @@ void command(const char* s) {
     }
     for (int i = 0; i < 6; ++i) {
       for (int ms = 0; ms < 200; ms += 50) { sleep_ms(50); watchdog_update(); }
-      printf("rpower %d ms: GP8=%d GP9=%d\n", (i + 1) * 200, gpio_get(pins::kRadarTx),
+      printf("rpower %d ms: GP0=%d GP1=%d\n", (i + 1) * 200, gpio_get(pins::kRadarTx),
              gpio_get(pins::kRadarRx));
     }
     for (unsigned p : {pins::kRadarTx, pins::kRadarRx}) gpio_disable_pulls(p);
     gpio_set_function(pins::kRadarTx, GPIO_FUNC_UART);
     gpio_set_function(pins::kRadarRx, GPIO_FUNC_UART);
-    uart_set_irq_enables(uart1, true, false);
+    uart_set_irq_enables(uart0, true, false);
     return;
   }
   else if (sscanf(s, "bl %d", &a) == 1) {  // 0 = off, 100 = steady on (no PWM), else PWM %
@@ -1660,7 +1660,7 @@ void command(const char* s) {
     printf("backlight %d\n", a);
     return;
   }
-  else if (sscanf(s, "i2c %d", &a) == 1) { printf("i2c now %u Hz\n", i2c_set_baudrate(i2c0, a)); return; }
+  else if (sscanf(s, "i2c %d", &a) == 1) { printf("i2c now %u Hz\n", i2c_set_baudrate(i2c1, a)); return; }
   else if (strcmp(s, "tpins") == 0) {
     // Line levels of the four touch wires: with pull-ups, then with pull-downs.
     // A line that follows the pull is floating (not driven by anything).
@@ -1705,18 +1705,18 @@ void command(const char* s) {
     // Chip-ID reads (register A3 must be 0x64) at a range of bus speeds.
     const unsigned hz[] = {5000, 8000, 10000, 15000, 20000, 30000, 50000, 100000};
     for (unsigned f : hz) {
-      i2c_set_baudrate(i2c0, f);
+      i2c_set_baudrate(i2c1, f);
       int ok = 0;
       for (int i = 0; i < 20; ++i) {
         uint8_t id = 0xA3, v = 0;
-        if (i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 30000) == 1 &&
-            i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 30000) == 1 && v == 0x64)
+        if (i2c_write_timeout_us(i2c1, 0x38, &id, 1, false, 30000) == 1 &&
+            i2c_read_timeout_us(i2c1, 0x38, &v, 1, false, 30000) == 1 && v == 0x64)
           ++ok;
         watchdog_update();
       }
       printf("tbench %6u Hz: %2d/20\n", f, ok);
     }
-    i2c_set_baudrate(i2c0, 100000);
+    i2c_set_baudrate(i2c1, 100000);
     return;
   }
   else if (sscanf(s, "pattern %d %d", &a, &b) == 2) {  // order (0/1), seconds
@@ -1728,14 +1728,14 @@ void command(const char* s) {
   else if (strcmp(s, "treg") == 0) {
     // Raw touch registers 0x00..0x0F, then a few ID registers, and the INT pin.
     uint8_t reg = 0, d[16] = {};
-    int w = i2c_write_timeout_us(i2c0, 0x38, &reg, 1, false, 30000);
-    int rd = i2c_read_timeout_us(i2c0, 0x38, d, 16, false, 30000);
+    int w = i2c_write_timeout_us(i2c1, 0x38, &reg, 1, false, 30000);
+    int rd = i2c_read_timeout_us(i2c1, 0x38, d, 16, false, 30000);
     printf("treg w=%d r=%d int=%d:", w, rd, gpio_get(pins::kTouchInt));
     for (uint8_t v : d) printf(" %02x", v);
     for (uint8_t id : {0x80, 0x88, 0xA3, 0xA4, 0xA6, 0xA8, 0xA5}) {
       uint8_t v = 0xEE;
-      i2c_write_timeout_us(i2c0, 0x38, &id, 1, false, 30000);
-      i2c_read_timeout_us(i2c0, 0x38, &v, 1, false, 30000);
+      i2c_write_timeout_us(i2c1, 0x38, &id, 1, false, 30000);
+      i2c_read_timeout_us(i2c1, 0x38, &v, 1, false, 30000);
       printf(" [%02x]=%02x", id, v);
     }
     printf("\n");

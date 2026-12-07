@@ -85,7 +85,37 @@ pin n; column n on the far side (row j) is physical pin 41 − n.
 | RGB LED (unchanged) | pins 14–16 | GP10–12 | a14–a16 | as project 3, shows the meeting state |
 | Buzzer (unchanged) | pin 20 | GP15 | b20 | as project 3 |
 
-That's 16 new wires: 12 for the screen and 4 for the radar. Danger holes stay
+### 2.2 Rewire, December 2026 (what the firmware uses now)
+
+The board was rebuilt so each part's wires sit side by side, and to free pins
+for the car. The table in 2.1 is the original plan and no longer matches the
+board. The RGB LED and its resistors came off: the screen shows the meeting
+colour. `firmware/src/pins.hpp` is the source of truth.
+
+| Part pin | Pico pin | GPIO | Hole | Job |
+|---|---|---|---|---|
+| Radar RX | pin 1 | GP0 | a1 | UART0 TX (only for setup commands) |
+| Radar TX | pin 2 | GP1 | a2 | UART0 RX (radar talks, Pico listens) |
+| Mic CLK, DATA | pins 9, 10 | GP6, GP7 | a9, a10 | PDM mic, `mictest/` only so far |
+| Buzzer (1 kΩ to the transistor) | pin 11 | GP8 | a11 | beeps |
+| Push-to-talk button | pin 15 | GP11 | a15 | to ground when pressed, `mictest/` only so far |
+| Screen CTP_INT | pin 16 | GP12 | a16 | touch interrupt (low = touched) |
+| Screen CTP_RST | pin 17 | GP13 | a17 | touch reset |
+| Screen CTP_SDA | pin 19 | GP14 | a19 | I2C1 data (touch) |
+| Screen CTP_SCL | pin 20 | GP15 | a20 | I2C1 clock (touch) |
+| Screen LED | pin 22 | GP17 | j19 | backlight brightness (PWM) |
+| Screen SCK | pin 24 | GP18 | j17 | SPI0 clock |
+| Screen SDI (MOSI) | pin 25 | GP19 | j16 | SPI0 data out |
+| Screen LCD_RS | pin 26 | GP20 | j15 | data/command select |
+| Screen LCD_RST | pin 27 | GP21 | j14 | display reset |
+| Screen LCD_CS | pin 29 | GP22 | j12 | SPI0 chip select |
+
+Power: VBUS (pin 40) feeds the right red rail, with a jumper to the left red
+rail. Ground is one wire per side: pin 3 to the left blue rail, pin 38 to the
+right blue rail. Kept free for the car: GP2–GP5 (motors), GP26/GP27 (servos),
+GP28 (speaker amp).
+
+The original plan in 2.1 was 16 new wires: 12 for the screen and 4 for the radar. Danger holes stay
 empty: **i4, j4, i11, j11** (they switch off or reset the Pico).
 
 Power: everything runs from the USB charger through VBUS. Screen (~100 mA) +
