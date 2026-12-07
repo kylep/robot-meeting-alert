@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record the radar, the laptop's microphone and the camera, all day, on one clock.
+"""Record the radar, the camera and push-to-talk sound, all day, on one clock.
 
     python3 record.py [--no-radar] [--no-audio] [--no-video]
 
@@ -10,15 +10,20 @@ Standard library only, plus ffmpeg. Ctrl-C (or SIGTERM) stops it cleanly. A sour
 that is missing (camera off, Pico unplugged) is retried every few seconds while the
 others keep recording.
 
+The microphone is off unless the push-to-talk button on the Pico is held. Holding it
+starts the laptop's mic; the Pico beeps once the mic is really recording (talk after
+the beep), and double-beeps when the button is let go and the mic is off again.
+
 Everything lands in <repo>/recordings/YYYY-MM-DD/, which git ignores:
 
     radar.csv                 one row per radar frame (about 10 a second)
                               epoch,pico_ms,x1_mm,y1_mm,v1_cms,x2_mm,... (blank = empty slot)
-    audio-HHMMSS.flac         the laptop mic, 16 kHz mono, a new file every 10 minutes
+    audio-HHMMSS.flac         the laptop mic, 16 kHz mono, one file per hold of the button
     audio-HHMMSS.times.csv    sample,epoch  once a second: which sample arrived when
     video-HHMMSS.mkv          the camera, H.264, a new file every 10 minutes
     video-HHMMSS.frames.csv   frame,epoch,bytes  one row per frame, in file order
-    index.jsonl               when each file was opened and closed, and any trouble
+    index.jsonl               when each file was opened and closed, every button press
+                              and release, and any trouble
     ffmpeg.log                ffmpeg's complaints, if any
 
 Lining things up: every `epoch` is this laptop's clock (seconds since 1970, UTC) at
@@ -57,6 +62,23 @@ MIN_FREE_GB = 3.0  # stop before the disk fills
 RETRY_S = 5
 
 stop = threading.Event()
+talk = threading.Event()  # set while the push-to-talk button is held
+
+
+class Pico:
+    """The open serial port, shared so the audio side can ask the Pico to beep."""
+
+    lock = threading.Lock()
+    fd: "int | None" = None
+
+    @classmethod
+    def send(cls, text):
+        with cls.lock:
+            if cls.fd is not None:
+                try:
+                    os.write(cls.fd, text.encode() + b"\n")
+                except OSError:
+                    pass
 
 
 def day_dir(t):
@@ -141,6 +163,8 @@ class Chunked:
         self.close()
         self.chunk = int(t // CHUNK_S)
         self.base = os.path.join(day_dir(t), f"{self.kind}-{clock(t)}")
+        while os.path.exists(self.base + self.ext):  # two files in one second
+            self.base += "b"
         self.enc = Encoder(self.in_args, self.out_args, self.base + self.ext)
         self.times = open(f"{self.base}.{self.times_name}.csv", "w")
         self.times.write(self.times_header + "\n")
@@ -179,7 +203,23 @@ def radar_row(t, line):
     return ",".join(cells)
 
 
-def record_radar(port_arg):
+def button_line(line):
+    """'B 1 5597' / 'B 0 5597': the push-to-talk button went down / up."""
+    parts = line.split()
+    if len(parts) != 3 or parts[1] not in ("0", "1"):
+        return
+    down = parts[1] == "1"
+    Index.add("button", down=down, pico_ms=int(parts[2]) if parts[2].isdigit() else None)
+    if down:
+        talk.set()
+    else:
+        talk.clear()
+
+
+def record_pico(port_arg, want_radar):
+    """Everything from the Pico's USB port: radar frames and the button."""
+    if not want_radar:
+        stats.set("radar", "off")
     while not stop.is_set():
         ports = [port_arg] if port_arg else sorted(glob.glob("/dev/cu.usbmodem*"))
         if not ports:
@@ -194,10 +234,12 @@ def record_radar(port_arg):
             stop.wait(RETRY_S)
             continue
         out, out_day, buf, last_row, last_ask = None, "", b"", 0.0, 0.0
+        with Pico.lock:
+            Pico.fd = fd
         try:
             while not stop.is_set():
                 now = time.time()
-                if now - last_row > 2 and now - last_ask > 2:  # (re)start the Pico's radar log
+                if want_radar and now - last_row > 2 and now - last_ask > 2:  # (re)start the Pico's radar log
                     os.write(fd, b"!rlog 1\n")
                     last_ask = now
                     if last_row:
@@ -213,7 +255,9 @@ def record_radar(port_arg):
                 *lines, buf = buf.split(b"\n")
                 for raw in lines:
                     line = raw.decode("ascii", "replace").strip()
-                    row = radar_row(t, line) if line.startswith("R ") else None
+                    if line.startswith("B "):
+                        button_line(line)
+                    row = radar_row(t, line) if want_radar and line.startswith("R ") else None
                     if row is None:
                         continue
                     d = day_dir(t)
@@ -233,12 +277,13 @@ def record_radar(port_arg):
                 if out:
                     out.flush()
         except OSError:
-            stats.set("radar", "Pico unplugged")
+            if want_radar:
+                stats.set("radar", "Pico unplugged")
         finally:
-            try:
-                os.write(fd, b"!rlog 0\n")
-            except OSError:
-                pass
+            talk.clear()  # no button, no microphone
+            Pico.send("!rlog 0")
+            with Pico.lock:
+                Pico.fd = None
             os.close(fd)
             if out:
                 out.close()
@@ -254,6 +299,9 @@ def record_audio(device):
     cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-i", device,
            "-ac", "1", "-ar", str(AUDIO_RATE), "-f", "s16le", "-"]
     while not stop.is_set():
+        stats.set("audio", "mic off (hold the button to talk)")
+        if not talk.wait(0.2):
+            continue
         try:
             mic = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
@@ -262,14 +310,21 @@ def record_audio(device):
             continue
         assert mic.stdout is not None and mic.stderr is not None
         last_mark = 0.0
+        live = failed = False
         try:
-            while not stop.is_set():
+            while talk.is_set() and not stop.is_set():
                 block = mic.stdout.read(AUDIO_BLOCK)
                 if not block:
                     err = mic.stderr.read().decode("utf-8", "replace").strip().splitlines()
                     stats.set("audio", "mic stopped: " + (err[-1][:80] if err else "ffmpeg exited"))
+                    failed = True
+                    break
+                if not talk.is_set():  # let go while this block was arriving: drop it
                     break
                 t = time.time()
+                if not live:  # the mic is really recording: tell the Pico to beep "go"
+                    live = True
+                    Pico.send("!beep")
                 if sink.roll(t):
                     last_mark = 0.0
                 assert sink.times is not None and sink.enc is not None
@@ -280,13 +335,17 @@ def record_audio(device):
                 sink.enc.write(block)
                 sink.n += len(block) // 2
                 stats.count["audio"] += 1
-                stats.set("audio", "ok")
+                stats.set("audio", "recording")
         except OSError as e:
             stats.set("audio", f"encoder failed: {e.strerror}")
+            failed = True
         finally:
             mic.terminate()
+            mic.wait()
             sink.close()
-        stop.wait(RETRY_S)
+        if failed:
+            talk.clear()  # wait for the next press before trying again
+            stop.wait(RETRY_S)
 
 
 # ---------------------------------------------------------------- video
@@ -390,8 +449,8 @@ def main():
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, lambda *_: stop.set())
     jobs = []
-    if not args.no_radar:
-        jobs.append(threading.Thread(target=record_radar, args=(args.port,), name="radar"))
+    if not (args.no_radar and args.no_audio):  # the Pico carries the radar and the button
+        jobs.append(threading.Thread(target=record_pico, args=(args.port, not args.no_radar), name="radar"))
     if not args.no_audio:
         jobs.append(threading.Thread(target=record_audio, args=(args.mic,), name="audio"))
     if not args.no_video:
@@ -416,8 +475,9 @@ def main():
         bits = []
         for k in kinds:
             rate = (stats.count[k] - last[k]) / dt
-            unit = {"radar": "frames/s", "audio": "blocks/s", "video": "fps"}[k]
-            bits.append(f"{k} {rate:.1f} {unit}" if stats.state[k] == "ok" and rate > 0 else f"{k}: {stats.state[k]}")
+            unit = {"radar": "frames/s", "video": "fps"}.get(k)
+            bits.append(f"{k} {rate:.1f} {unit}" if unit and stats.state[k] == "ok" and rate > 0
+                        else f"{k}: {stats.state[k]}")
         last, last_t = dict(stats.count), now
         print(f"{time.strftime('%H:%M:%S')}  " + " | ".join(bits) +
               f" | today {dir_gb(day_dir(now)):.2f} GB, {free:.0f} GB free", flush=True)

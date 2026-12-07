@@ -7,8 +7,9 @@ namespace pins {
 // Radar: UART0
 constexpr unsigned kRadarTx = 0;  // pin 1, Pico TX -> radar RX
 constexpr unsigned kRadarRx = 1;  // pin 2, radar TX -> Pico RX
-// Mic (PDM, GP6 clock / GP7 data) and the push-to-talk button (GP11) are wired
-// but only mictest/ uses them so far. GP2-GP5 are kept for the car's motors.
+// The PDM mic (GP6 clock / GP7 data) is wired but only mictest/ uses it so far.
+// GP2-GP5 are kept for the car's motors.
+constexpr unsigned kButton = 11;  // pin 15, push-to-talk: to ground when pressed
 constexpr unsigned kBuzzer = 8;   // pin 11 (keep GP9 unused: same PWM slice)
 // Screen touch: I2C1
 constexpr unsigned kTouchInt = 12;  // pin 16

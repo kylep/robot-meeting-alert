@@ -955,6 +955,28 @@ void play(std::initializer_list<Note> ns) {
 
 bool playing() { return g_note_i < g_note_n; }
 
+// ---------------------------------------------------------------- push-to-talk button
+// The laptop's recorder owns the microphone. The Pico only reports the button
+// ("B 1 <ms>" down, "B 0 <ms>" up). The recorder answers "!beep" once its mic is
+// really recording, so the go beep means "talk now"; letting go then double-beeps.
+// With no recorder listening the button stays silent: nothing is being recorded.
+bool g_btn_down = false, g_talk_live = false;
+uint32_t g_btn_change = 0;  // when the raw reading last differed from g_btn_down (0 = it agrees)
+
+void button_poll(uint32_t t) {
+  bool raw = !gpio_get(pins::kButton);
+  if (raw == g_btn_down) { g_btn_change = 0; return; }
+  if (!g_btn_change) g_btn_change = t ? t : 1;
+  if (t - g_btn_change < 20) return;  // 20 ms steady = a real change
+  g_btn_down = raw;
+  g_btn_change = 0;
+  printf("B %d %lu\n", raw ? 1 : 0, (unsigned long)t);
+  if (!raw && g_talk_live) {
+    g_talk_live = false;
+    play({{900, 60}, {0, 50}, {900, 60}});
+  }
+}
+
 // ---------------------------------------------------------------- game: ZONE DASH
 // One side of the radar fan glows. Run into it to score, then the next side lights up.
 // A side only counts once it has been empty, so standing still never scores: if you are
@@ -1317,6 +1339,9 @@ uint32_t g_ring_until = 0, g_next_frame = 0, g_next_bar = 0, g_frames_last = 0;
 namespace buddy {
 
 void init() {
+  gpio_init(pins::kButton);
+  gpio_set_dir(pins::kButton, GPIO_IN);
+  gpio_pull_up(pins::kButton);  // pressed = pulled to ground = reads 0
   gpio_init(pins::kLcdBl);  // backlight off until there is a picture
   gpio_set_dir(pins::kLcdBl, GPIO_OUT);
   gpio_put(pins::kLcdBl, 0);
@@ -1344,6 +1369,7 @@ uint16_t sound_hz(uint32_t t) {
 bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
   bool radar_new = radar_poll();
   t = now_ms();  // radar_poll stamps frames with now_ms(); keep t from lagging behind
+  button_poll(t);
   // Missed the touch chip at boot? Look again every 2 s until it answers.
   static uint32_t next_scan = 0;
   if (g_touch_addr < 0 && t >= next_scan) {
@@ -1511,7 +1537,11 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
 
 void command(const char* s) {
   int a, b, c;
-  if (sscanf(s, "rlog %d", &a) == 1) { g_rlog = a != 0; printf("rlog %d\n", g_rlog); return; }
+  if (strcmp(s, "beep") == 0) {  // the recorder's mic is live
+    if (g_btn_down) { g_talk_live = true; play({{2500, 120}}); }
+    return;
+  }
+  else if (sscanf(s, "rlog %d", &a) == 1) { g_rlog = a != 0; printf("rlog %d\n", g_rlog); return; }
   else if (sscanf(s, "inv %d", &a) == 1) g_invert = a != 0;
   else if (sscanf(s, "mad %x", &a) == 1) g_madctl = uint8_t(a);
   else if (sscanf(s, "tmap %d %d %d", &a, &b, &c) == 3) { g_tswap = a; g_tfx = b; g_tfy = c; }
