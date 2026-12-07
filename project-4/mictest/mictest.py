@@ -2,9 +2,13 @@
 """Laptop side of the push-to-talk mic test (standard library only).
 
 Shows the status (waiting / recording / transferring / playing) and the radar's
-view, receives each 5 s recording from the Pico, saves it as a WAV and plays it.
+view, saves each 5 s recording as a WAV and plays it.
 
-    python3 mictest/mictest.py [--port /dev/cu.usbmodemXXXX]
+    python3 mictest/mictest.py [--mic laptop|pico] [--port /dev/cu.usbmodemXXXX]
+
+--mic laptop (the default while the Pico has no working mic) records from the
+laptop's default microphone through ffmpeg; the Pico still does the button and
+the beeps. --mic pico uses the samples the Pico sends.
 
 Ctrl-C quits. Recordings land in build/mictest/recordings/.
 """
@@ -25,6 +29,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REC_DIR = os.path.join(HERE, "..", "build", "mictest", "recordings")
 RECORD_S = 5.0
 TRIM_S = 0.15  # the start beep and the filter settling
+LAPTOP_RATE = 16000
+LAPTOP_TRIM_S = 0.35  # the start beep, as the laptop's mic hears it a little late
+LAPTOP_KEEP_S = 8.0  # how much laptop audio to hold on to
+LEVEL_BYTES = LAPTOP_RATE // 20 * 2  # one meter reading per 50 ms
 
 # Radar view: 6 m wide, 6 m deep, radar at the bottom middle.
 GRID_W, GRID_H = 31, 15
@@ -47,9 +55,9 @@ def open_port(path):
     return fd
 
 
-def clean(samples, rate):
+def clean(samples, rate, trim_s=TRIM_S):
     """Trim the start, remove the DC offset, and scale so quiet speech is audible."""
-    s = samples[int(TRIM_S * rate):]
+    s = samples[int(trim_s * rate):]
     if not s:
         return s, 1.0
     out, prev_x, prev_y = [], float(s[0]), 0.0
@@ -90,7 +98,9 @@ def meter_lines(level, history, now):
     fill = int(round((min(max(d, DB_LO), DB_HI) - DB_LO) / (DB_HI - DB_LO) * width))
     colour = "32" if d < -35 else "33" if d < -20 else "31"
     bar = f"\x1b[{colour}m" + "█" * fill + "\x1b[0m" + "·" * (width - fill)
-    if ones < 50 or ones > 950:
+    if ones is None:
+        health = "laptop mic"
+    elif ones < 50 or ones > 950:
         health = f"\x1b[31mDATA STUCK ({ones / 10:.0f}% ones): mic not answering\x1b[0m"
     else:
         health = f"data ok ({ones / 10:.0f}% ones)"
@@ -136,8 +146,14 @@ def parse_radar(line):
 
 
 class App:
-    def __init__(self, port_arg):
+    def __init__(self, port_arg, mic="laptop"):
         self.port_arg = port_arg
+        self.laptop = mic == "laptop"
+        self.mic_proc = None  # ffmpeg streaming the laptop's mic
+        self.mic_fd = None
+        self.mic_buf = bytearray()  # the last LAPTOP_KEEP_S of laptop audio
+        self.mic_unmetered = 0  # bytes at the end of mic_buf not yet in the meter
+        self.clip = None  # laptop audio for the recording that just ended
         self.fd = None
         self.port = None
         self.buf = bytearray()
@@ -172,6 +188,60 @@ class App:
             self.note(f"can't open {path}: {e}")
             self.fd = None
 
+    def start_laptop_mic(self):
+        cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "avfoundation", "-i", ":default",
+               "-ac", "1", "-ar", str(LAPTOP_RATE), "-f", "s16le", "-"]
+        try:
+            self.mic_proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as e:
+            self.note(f"laptop mic: can't run ffmpeg ({e})")
+            return
+        assert self.mic_proc.stdout is not None
+        self.mic_fd = self.mic_proc.stdout.fileno()
+        os.set_blocking(self.mic_fd, False)
+        self.note("laptop mic on")
+
+    def stop_laptop_mic(self):
+        if self.mic_proc and self.mic_proc.poll() is None:
+            self.mic_proc.terminate()
+        self.mic_fd = None
+
+    def pump_laptop_mic(self):
+        fd, proc = self.mic_fd, self.mic_proc
+        if fd is None or proc is None:
+            return
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            return
+        if not chunk:
+            err = proc.stderr.read().decode("utf-8", "replace").strip().splitlines() if proc.stderr else []
+            self.mic_fd = None
+            self.note("laptop mic stopped: " + (err[-1][:90] if err else "ffmpeg exited"))
+            return
+        self.mic_buf += chunk
+        self.mic_unmetered += len(chunk)
+        while self.mic_unmetered >= LEVEL_BYTES:
+            end = len(self.mic_buf) - self.mic_unmetered + LEVEL_BYTES
+            win = array.array("h")
+            win.frombytes(bytes(self.mic_buf[end - LEVEL_BYTES : end]))
+            mean = sum(win) / len(win)
+            rms = int(math.sqrt(sum((v - mean) ** 2 for v in win) / len(win)))
+            self.level = (rms, max(abs(v) for v in win), None, time.time())
+            self.history = (self.history + [db(rms)])[-60:]
+            self.mic_unmetered -= LEVEL_BYTES
+        extra = len(self.mic_buf) - int(LAPTOP_KEEP_S * LAPTOP_RATE) * 2
+        if extra > 0:
+            del self.mic_buf[: extra & ~1]
+
+    def take_clip(self):
+        """The laptop audio since the button press, as samples."""
+        want = int((time.time() - self.rec_at) * LAPTOP_RATE) * 2
+        raw = bytes(self.mic_buf[-min(want, len(self.mic_buf) & ~1) :]) if want > 0 else b""
+        clip = array.array("h")
+        clip.frombytes(raw[: len(raw) & ~1])
+        return clip
+
     def drop(self, why):
         if self.fd is not None:
             os.close(self.fd)
@@ -190,11 +260,15 @@ class App:
             self.note("button pressed: recording")
         elif line == "DONE":
             self.status = "TRANSFERRING"
+            if self.laptop:
+                self.clip = self.take_clip()
         elif line.startswith("DATA "):
             _, rate, n = line.split()
             self.rate, self.need = int(rate), int(n) * 2
             self.status = "TRANSFERRING"
         elif line.startswith("LEVEL "):
+            if self.laptop:
+                return
             try:
                 rms, peak, ones = (int(v) for v in line.split()[1:4])
             except ValueError:
@@ -208,13 +282,23 @@ class App:
             self.note("pico: " + line[4:])
 
     def got_recording(self, raw):
+        """The Pico's samples have arrived, which also means its end beeps are over."""
         samples = array.array("h")
-        samples.frombytes(bytes(raw))
+        rate, trim = self.rate, TRIM_S
+        if self.laptop:
+            samples, self.clip = self.clip or samples, None
+            rate, trim = LAPTOP_RATE, LAPTOP_TRIM_S
+            if len(samples) < rate:
+                self.note("no laptop audio for that press (is the laptop mic on?)")
+                self.status = "WAITING"
+                return
+        else:
+            samples.frombytes(bytes(raw))
         if sys.byteorder != "little":
             samples.byteswap()
-        cleaned, gain = clean(samples, self.rate)
-        path = save_wav(cleaned, self.rate)
-        self.note(f"got {len(samples) / self.rate:.1f} s, boosted x{gain:.1f}, saved {os.path.basename(path)}")
+        cleaned, gain = clean(samples, rate, trim)
+        path = save_wav(cleaned, rate)
+        self.note(f"got {len(samples) / rate:.1f} s, boosted x{gain:.1f}, saved {os.path.basename(path)}")
         self.status = "PLAYING"
         self.player = subprocess.Popen(["afplay", path])
 
@@ -223,8 +307,10 @@ class App:
         if fd is None:
             return
         try:
-            r, _, _ = select.select([fd], [], [], 0.05)
-            if r:
+            r, _, _ = select.select([fd] + ([self.mic_fd] if self.mic_fd is not None else []), [], [], 0.05)
+            if self.mic_fd in r:
+                self.pump_laptop_mic()
+            if fd in r:
                 chunk = os.read(fd, 65536)
                 if not chunk:
                     return self.drop("Pico unplugged")
@@ -276,12 +362,15 @@ class App:
 
     def run(self):
         sys.stdout.write("\x1b[?25l")  # hide the cursor
+        if self.laptop:
+            self.start_laptop_mic()
         try:
             while True:
                 if self.fd is None:
                     self.connect()
                     if self.fd is None:
                         time.sleep(0.3)
+                        self.pump_laptop_mic()
                 else:
                     self.pump()
                 if self.player and self.player.poll() is not None:
@@ -291,10 +380,13 @@ class App:
         except KeyboardInterrupt:
             pass
         finally:
+            self.stop_laptop_mic()
             sys.stdout.write("\x1b[?25h\n")
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", help="serial port (default: the first /dev/cu.usbmodem*)")
-    App(ap.parse_args().port).run()
+    ap.add_argument("--mic", choices=["laptop", "pico"], default="laptop", help="where the sound comes from (default: laptop)")
+    args = ap.parse_args()
+    App(args.port, args.mic).run()
