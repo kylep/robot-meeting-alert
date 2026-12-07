@@ -1,2 +1,5 @@
 build/
 .DS_Store
+
+# Wi-Fi and stream passwords for ESP32 firmware (e.g. the Timer Camera)
+secrets.h
