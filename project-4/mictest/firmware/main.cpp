@@ -366,7 +366,7 @@ int main() {
     uint32_t expect_words = (t - rec_start) * (kMicHz / 1000) / 32;
     mic_stop();
     send_line("DONE\n");
-    play({{900, 120}, {0, 100}, {900, 120}});
+    play({{900, 60}, {0, 50}, {900, 60}});
     while (sound_busy()) { sound_tick(); radar_poll(); }  // the double-beep plays out, then the transfer
 
     if (overrun) send_line("ERR overrun: some sound was lost\n");
