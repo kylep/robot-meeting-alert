@@ -5,12 +5,15 @@
 // ground, buzzer transistor GP8, radar on UART0 (Pico TX GP0 -> radar RX, radar TX -> GP1).
 //
 // USB serial lines to the laptop (mictest.py):
-//   READY                 idle, once a second
+//   READY btn=<0|1> radar_bytes=<n> radar_frames=<n>   idle, once a second (wiring check)
 //   REC                   the button was pressed, recording started
 //   DONE                  5 s are up
 //   DATA <rate> <n>       then n little-endian int16 samples, then "\nEND\n"
+//   LEVEL rms peak ones   20 times a second: the mic's loudness (see struct Level)
 //   RADAR x,y,v x,y,v x,y,v   up to 5 times a second; mm, mm, cm/s; "-" = empty slot
 //   ERR <reason>
+// From the laptop: "b" beeps (a buzzer check without the button); "e" swaps which
+// clock edge the mic bit is read on (EDGE low = default, EDGE high = inverted clock).
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -111,9 +114,13 @@ void mic_init() {
   g_dma = dma_claim_unused_channel(true);
 }
 
-// Clock on, and DMA copies every mic word into the ring until kWords have arrived.
-void mic_start() {
+// Clock on, and DMA copies the next `words` mic words into the ring.
+uint32_t g_mic_count = 0;
+bool g_mic_on = false;
+
+void mic_start(uint32_t words) {
   pio_sm_set_enabled(g_pio, g_sm, false);
+  dma_channel_abort(g_dma);
   pio_sm_clear_fifos(g_pio, g_sm);
   pio_sm_restart(g_pio, g_sm);
   pio_sm_exec(g_pio, g_sm, pio_encode_jmp(g_offset));
@@ -123,21 +130,58 @@ void mic_start() {
   channel_config_set_write_increment(&c, true);
   channel_config_set_ring(&c, true, 15);  // wrap writes every 32 KB (= kRingWords * 4)
   channel_config_set_dreq(&c, pio_get_dreq(g_pio, g_sm, false));
-  dma_channel_configure(g_dma, &c, g_ring, &g_pio->rxf[g_sm], kWords, true);
+  g_mic_count = words;
+  dma_channel_configure(g_dma, &c, g_ring, &g_pio->rxf[g_sm], words, true);
   pio_sm_set_enabled(g_pio, g_sm, true);
+  g_mic_on = true;
 }
 
 void mic_stop() {
   pio_sm_set_enabled(g_pio, g_sm, false);
   dma_channel_abort(g_dma);
   gpio_put(kMicClk, false);
+  g_mic_on = false;
 }
 
-uint32_t mic_words_in() { return kWords - dma_channel_hw_addr(g_dma)->transfer_count; }
+uint32_t mic_words_in() { return g_mic_count - dma_channel_hw_addr(g_dma)->transfer_count; }
+
+// Loudness over 50 ms windows, sent as "LEVEL <rms> <peak> <ones_permille>".
+// rms and peak are in 16-bit sample units with the mic's steady offset removed.
+// ones_permille is the share of 1 bits: about 500 from a working mic,
+// near 0 or 1000 when the data line is stuck (unplugged, or read on the wrong clock edge).
+struct Level {
+  static constexpr uint32_t kWindow = kRate / 20;
+  uint32_t n = 0, words = 0, ones = 0;
+  int64_t sum = 0, sumsq = 0;
+  int32_t lo = 32767, hi = -32768;
+  void sample(int16_t v) {
+    ++n; sum += v; sumsq += static_cast<int64_t>(v) * v;
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  void bits(uint32_t w) { ++words; ones += static_cast<uint32_t>(__builtin_popcount(w)); }
+  bool ready() const { return n >= kWindow; }
+  void send_and_reset();
+};
+
+void send_line(const char* s);
+
+void Level::send_and_reset() {
+  double mean = static_cast<double>(sum) / n;
+  double var = static_cast<double>(sumsq) / n - mean * mean;
+  int rms = var > 0 ? static_cast<int>(__builtin_sqrt(var)) : 0;
+  int peak = static_cast<int>((hi - lo) / 2);
+  unsigned permille = words ? static_cast<unsigned>(ones * 1000ull / (words * 32ull)) : 0;
+  char line[64];
+  std::snprintf(line, sizeof line, "LEVEL %d %d %u\n", rms, peak, permille);
+  send_line(line);
+  *this = Level{};
+}
 
 // ---------------------------------------------------------------- radar
 
 rma4::Ld2450Parser g_parser;
+uint32_t g_radar_bytes = 0;
 rma4::RadarFrame g_frame;
 bool g_have_frame = false;
 
@@ -151,6 +195,7 @@ void radar_init() {
 void radar_poll() {
   while (uart_is_readable(uart0)) {
     rma4::RadarFrame f;
+    ++g_radar_bytes;
     if (g_parser.feed(static_cast<uint8_t>(uart_getc(uart0)), f)) { g_frame = f; g_have_frame = true; }
   }
 }
@@ -198,11 +243,40 @@ int main() {
   gpio_pull_up(kButton);  // pressed = pulled to ground = reads 0
   mic_init();
   radar_init();
+  play({{2500, 150}, {0, 100}, {2500, 150}});  // start-up chirp: the buzzer works
 
   enum { kIdle, kRecording } state = kIdle;
+  constexpr uint32_t kMonitorWords = 0x0FFFFFF0u;  // about 76 minutes; restarted when used up
   uint32_t last_radar = 0, last_ready = 0, down_since = 0, rec_start = 0, done_words = 0, nsamples = 0;
   bool armed = true, overrun = false;
   rma4::PdmDecimator dec(kDecimate);
+  Level level;
+
+  // Decode every word the DMA has delivered: feeds the level meter, and the
+  // recording buffer while recording.
+  auto pump = [&](bool keep) {
+    uint32_t in = mic_words_in();
+    if (in - done_words > kRingWords) {  // the ring lapped us: skip ahead
+      overrun = true;
+      done_words = in - kRingWords / 2;
+    }
+    while (done_words < in) {
+      uint32_t w = g_ring[done_words % kRingWords];
+      ++done_words;
+      level.bits(w);
+      dec.push_word(w, kShift, [&](int16_t v) {
+        level.sample(v);
+        if (keep && nsamples < kMaxSamples) g_samples[nsamples++] = v;
+      });
+      if (level.ready()) level.send_and_reset();
+    }
+  };
+  auto start_monitor = [&]() {
+    dec = rma4::PdmDecimator(kDecimate);
+    level = Level{};
+    done_words = 0;
+    mic_start(kMonitorWords);
+  };
 
   for (;;) {
     sound_tick();
@@ -211,7 +285,55 @@ int main() {
     if (g_have_frame && t - last_radar >= 200) { last_radar = t; g_have_frame = false; send_radar(); }
 
     if (state == kIdle) {
-      if (t - last_ready >= 1000) { last_ready = t; send_line("READY\n"); }
+      if (!g_mic_on || mic_words_in() >= kMonitorWords) start_monitor();
+      pump(false);
+      int ch = getchar_timeout_us(0);
+      if (ch == 'b') { play({{2500, 300}}); send_line("BEEP\n"); }
+      if (ch == 'd') {  // wire check: is the clock toggling, and what does DATA do with each pull?
+        uint32_t clk_hi = 0, d_hi = 0;
+        for (int i = 0; i < 20000; ++i) { clk_hi += gpio_get(kMicClk); d_hi += gpio_get(kMicData); }
+        gpio_disable_pulls(kMicData); gpio_pull_up(kMicData); sleep_us(200);
+        uint32_t up_hi = 0;
+        for (int i = 0; i < 20000; ++i) up_hi += gpio_get(kMicData);
+        gpio_disable_pulls(kMicData); gpio_pull_down(kMicData);
+        char line[96];
+        std::snprintf(line, sizeof line, "DIAG clk_high=%lu%% data_high(pulldown)=%lu%% data_high(pullup)=%lu%%\n",
+                      static_cast<unsigned long>(clk_hi / 200), static_cast<unsigned long>(d_hi / 200),
+                      static_cast<unsigned long>(up_hi / 200));
+        send_line(line);
+      }
+      if (ch == 's') {  // clock stopped: a sleeping mic lets go of DATA, so the pull-up should win
+        mic_stop();
+        gpio_disable_pulls(kMicData); gpio_pull_up(kMicData); sleep_ms(20);
+        uint32_t hi = 0;
+        for (int i = 0; i < 20000; ++i) hi += gpio_get(kMicData);
+        gpio_disable_pulls(kMicData); gpio_pull_down(kMicData);
+        char line[64];
+        std::snprintf(line, sizeof line, "SLEEP data_high(pullup)=%lu%%\n", static_cast<unsigned long>(hi / 200));
+        send_line(line);  // the idle loop restarts the mic on its next pass
+      }
+      if (ch == 'f') {  // try another mic clock speed (wake-up check; recordings assume the default)
+        static const uint32_t kTry[] = {kMicHz, 1024000, 2400000, 3072000, 768000, 1536000};
+        static unsigned k = 0;
+        k = (k + 1) % (sizeof kTry / sizeof kTry[0]);
+        pio_sm_set_clkdiv(g_pio, g_sm, static_cast<float>(clock_get_hz(clk_sys)) / (8.0f * kTry[k]));
+        char line[40];
+        std::snprintf(line, sizeof line, "FREQ %lu\n", static_cast<unsigned long>(kTry[k]));
+        send_line(line);
+      }
+      if (ch == 'e') {  // read the data bit on the other clock edge: invert the clock pin
+        static bool inverted = false;
+        inverted = !inverted;
+        gpio_set_outover(kMicClk, inverted ? GPIO_OVERRIDE_INVERT : GPIO_OVERRIDE_NORMAL);
+        send_line(inverted ? "EDGE high\n" : "EDGE low\n");
+      }
+      if (t - last_ready >= 1000) {
+        last_ready = t;
+        char line[80];
+        std::snprintf(line, sizeof line, "READY btn=%d radar_bytes=%lu radar_frames=%lu\n", button_down() ? 1 : 0,
+                      static_cast<unsigned long>(g_radar_bytes), static_cast<unsigned long>(g_parser.frames()));
+        send_line(line);
+      }
       // 20 ms of steady press = a real press; the button must be let go before the next one.
       if (button_down()) {
         if (!down_since) down_since = t ? t : 1;
@@ -219,8 +341,9 @@ int main() {
           armed = false;
           play({{2500, 120}});
           dec = rma4::PdmDecimator(kDecimate);
+          level = Level{};
           done_words = 0; nsamples = 0; overrun = false;
-          mic_start();
+          mic_start(kWords);
           rec_start = down_since;
           state = kRecording;
           send_line("REC\n");
@@ -232,14 +355,8 @@ int main() {
       continue;
     }
 
-    // Recording: decode every word the DMA has delivered since last time.
-    uint32_t in = mic_words_in();
-    if (in - done_words > kRingWords) overrun = true;  // the ring lapped us
-    while (done_words < in) {
-      uint32_t w = g_ring[done_words % kRingWords];
-      ++done_words;
-      dec.push_word(w, kShift, [&](int16_t s) { if (nsamples < kMaxSamples) g_samples[nsamples++] = s; });
-    }
+    // Recording.
+    pump(true);
     if (done_words < kWords && t - rec_start < kRecordMs + 500) continue;
 
     mic_stop();

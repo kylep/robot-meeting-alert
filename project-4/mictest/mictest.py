@@ -11,6 +11,7 @@ Ctrl-C quits. Recordings land in build/mictest/recordings/.
 import argparse
 import array
 import glob
+import math
 import os
 import select
 import subprocess
@@ -72,6 +73,35 @@ def save_wav(samples, rate):
     return path
 
 
+DB_LO, DB_HI = -80.0, -10.0  # the meter's range in dB of 16-bit full scale
+SPARK = " ▁▂▃▄▅▆▇█"
+
+
+def db(rms):
+    return 20 * math.log10(max(rms, 1) / 32768)
+
+
+def meter_lines(level, history, now):
+    if not level or now - level[3] > 1:
+        return ["  Mic: no level data yet"]
+    rms, peak, ones, _ = level
+    d = db(rms)
+    width = 50
+    fill = int(round((min(max(d, DB_LO), DB_HI) - DB_LO) / (DB_HI - DB_LO) * width))
+    colour = "32" if d < -35 else "33" if d < -20 else "31"
+    bar = f"\x1b[{colour}m" + "█" * fill + "\x1b[0m" + "·" * (width - fill)
+    if ones < 50 or ones > 950:
+        health = f"\x1b[31mDATA STUCK ({ones / 10:.0f}% ones): mic not answering\x1b[0m"
+    else:
+        health = f"data ok ({ones / 10:.0f}% ones)"
+    spark = "".join(SPARK[int((min(max(h, DB_LO), DB_HI) - DB_LO) / (DB_HI - DB_LO) * (len(SPARK) - 1))] for h in history)
+    return [
+        f"  Mic  {bar}  {d:6.1f} dB",
+        f"       last 3 s: {spark}",
+        f"       rms {rms:5d}   peak {peak:5d}   {health}",
+    ]
+
+
 def radar_grid(targets):
     grid = [["·"] * GRID_W for _ in range(GRID_H)]
     for i, t in enumerate(targets):
@@ -120,6 +150,9 @@ class App:
         self.radar_at = 0.0
         self.log = []
         self.last_draw = 0.0
+        self.wiring = ""
+        self.level = None  # (rms, peak, ones_permille, time)
+        self.history = []  # recent dB values for the scrolling graph
 
     def note(self, msg):
         self.log = (self.log + [time.strftime("%H:%M:%S ") + msg])[-4:]
@@ -147,7 +180,8 @@ class App:
         self.note(why)
 
     def handle_line(self, line):
-        if line == "READY":
+        if line.startswith("READY"):
+            self.wiring = line[5:].strip()
             if self.status in ("NO PICO", "WAITING"):
                 self.status = "WAITING"
         elif line == "REC":
@@ -160,6 +194,13 @@ class App:
             _, rate, n = line.split()
             self.rate, self.need = int(rate), int(n) * 2
             self.status = "TRANSFERRING"
+        elif line.startswith("LEVEL "):
+            try:
+                rms, peak, ones = (int(v) for v in line.split()[1:4])
+            except ValueError:
+                return
+            self.level = (rms, peak, ones, time.time())
+            self.history = (self.history + [db(rms)])[-60:]
         elif line.startswith("RADAR"):
             self.targets = parse_radar(line)
             self.radar_at = time.time()
@@ -219,7 +260,9 @@ class App:
         if self.status == "WAITING":
             label += "  (press the button)"
         out = ["\x1b[H\x1b[2J", f"\x1b[1;97;{COLOURS[self.status]}m   {label:<40}\x1b[0m", ""]
-        out.append(f"  port: {self.port or '-'}")
+        out.append(f"  port: {self.port or '-'}    pico sees: {self.wiring or '-'}")
+        out.append("")
+        out += meter_lines(self.level, self.history, now)
         out.append("")
         fresh = now - self.radar_at < 2
         out.append("  Radar" + ("" if fresh else "  (no data yet: check its wires on GP0/GP1)"))
