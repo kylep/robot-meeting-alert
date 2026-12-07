@@ -1,13 +1,13 @@
 // Push-to-talk mic test for the desk buddy rewire, plus the radar's view.
-//   press the button -> short high beep, the mic records for 5 s
-//   5 s after the press -> low double-beep, then the recording goes to the laptop over USB.
+//   press and hold the button -> short high beep, the mic records while it is held (10 s at most)
+//   let go -> low double-beep, then the recording goes to the laptop over USB.
 // Pins (Desk Buddy Rewire page): mic CLK GP6, DATA GP7 (SEL to ground), button GP11 to
 // ground, buzzer transistor GP8, radar on UART0 (Pico TX GP0 -> radar RX, radar TX -> GP1).
 //
 // USB serial lines to the laptop (mictest.py):
 //   READY btn=<0|1> radar_bytes=<n> radar_frames=<n>   idle, once a second (wiring check)
 //   REC                   the button was pressed, recording started
-//   DONE                  5 s are up
+//   DONE                  the button was let go (or 10 s were up)
 //   DATA <rate> <n>       then n little-endian int16 samples, then "\nEND\n"
 //   LEVEL rms peak ones   20 times a second: the mic's loudness (see struct Level)
 //   RADAR x,y,v x,y,v x,y,v   up to 5 times a second; mm, mm, cm/s; "-" = empty slot
@@ -38,7 +38,7 @@ constexpr uint32_t kRadarBaud = 256000;
 constexpr uint32_t kMicHz = 1875000;  // in the mic's standard range; 150 MHz / 8 / 10
 constexpr uint32_t kDecimate = 120;   // 1.875 MHz / 120 = 15625 samples a second
 constexpr uint32_t kRate = kMicHz / kDecimate;
-constexpr uint32_t kRecordMs = 5000;
+constexpr uint32_t kRecordMs = 10000;  // the longest hold that is kept
 constexpr uint32_t kWords = (kMicHz / 1000 * kRecordMs + 31) / 32;  // 32 mic bits per word
 constexpr uint32_t kMaxSamples = kWords * 32 / kDecimate + 1;
 constexpr int kShift = 12;  // full scale (120^4) / 2^12 ~ 50k, clipped to 16 bits
@@ -247,7 +247,7 @@ int main() {
 
   enum { kIdle, kRecording } state = kIdle;
   constexpr uint32_t kMonitorWords = 0x0FFFFFF0u;  // about 76 minutes; restarted when used up
-  uint32_t last_radar = 0, last_ready = 0, down_since = 0, rec_start = 0, done_words = 0, nsamples = 0;
+  uint32_t last_radar = 0, last_ready = 0, down_since = 0, up_since = 0, rec_start = 0, done_words = 0, nsamples = 0;
   bool armed = true, overrun = false;
   rma4::PdmDecimator dec(kDecimate);
   Level level;
@@ -344,7 +344,8 @@ int main() {
           level = Level{};
           done_words = 0; nsamples = 0; overrun = false;
           mic_start(kWords);
-          rec_start = down_since;
+          rec_start = t;
+          up_since = 0;
           state = kRecording;
           send_line("REC\n");
         }
@@ -355,17 +356,21 @@ int main() {
       continue;
     }
 
-    // Recording.
+    // Recording: until the button has been up for 30 ms, or the longest hold is reached.
     pump(true);
-    if (done_words < kWords && t - rec_start < kRecordMs + 500) continue;
+    if (button_down()) up_since = 0;
+    else if (!up_since) up_since = t ? t : 1;
+    bool released = up_since && t - up_since >= 30;
+    if (!released && done_words < kWords && t - rec_start < kRecordMs) continue;
 
+    uint32_t expect_words = (t - rec_start) * (kMicHz / 1000) / 32;
     mic_stop();
     send_line("DONE\n");
     play({{900, 120}, {0, 100}, {900, 120}});
     while (sound_busy()) { sound_tick(); radar_poll(); }  // the double-beep plays out, then the transfer
 
     if (overrun) send_line("ERR overrun: some sound was lost\n");
-    if (done_words < kWords) send_line("ERR mic data stopped early\n");
+    if (done_words < expect_words / 10 * 9) send_line("ERR mic data stopped early\n");
     char hdr[48];
     std::snprintf(hdr, sizeof hdr, "DATA %lu %lu\n", static_cast<unsigned long>(kRate),
                   static_cast<unsigned long>(nsamples));

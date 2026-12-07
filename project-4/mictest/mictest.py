@@ -2,7 +2,8 @@
 """Laptop side of the push-to-talk mic test (standard library only).
 
 Shows the status (waiting / recording / transferring / playing) and the radar's
-view, saves each 5 s recording as a WAV and plays it.
+view, saves each recording (as long as the button is held, 10 s at most) as a
+WAV and plays it.
 
     python3 mictest/mictest.py [--mic laptop|pico] [--port /dev/cu.usbmodemXXXX]
 
@@ -27,11 +28,12 @@ import wave
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REC_DIR = os.path.join(HERE, "..", "build", "mictest", "recordings")
-RECORD_S = 5.0
+MAX_S = 10.0  # the Pico stops a recording itself after this long
+MIN_S = 0.3  # a shorter hold has nothing left after the start beep is cut
 TRIM_S = 0.15  # the start beep and the filter settling
 LAPTOP_RATE = 16000
 LAPTOP_TRIM_S = 0.35  # the start beep, as the laptop's mic hears it a little late
-LAPTOP_KEEP_S = 8.0  # how much laptop audio to hold on to
+LAPTOP_KEEP_S = MAX_S + 2  # how much laptop audio to hold on to
 LEVEL_BYTES = LAPTOP_RATE // 20 * 2  # one meter reading per 50 ms
 
 # Radar view: 6 m wide, 6 m deep, radar at the bottom middle.
@@ -288,8 +290,8 @@ class App:
         if self.laptop:
             samples, self.clip = self.clip or samples, None
             rate, trim = LAPTOP_RATE, LAPTOP_TRIM_S
-            if len(samples) < rate:
-                self.note("no laptop audio for that press (is the laptop mic on?)")
+            if len(samples) < (LAPTOP_TRIM_S + MIN_S) * rate:
+                self.note("too short, or no laptop audio: hold the button while you talk")
                 self.status = "WAITING"
                 return
         else:
@@ -342,9 +344,9 @@ class App:
         self.last_draw = now
         label = self.status
         if self.status == "RECORDING":
-            label += f"  {max(0.0, RECORD_S - (now - self.rec_at)):.1f} s"
+            label += f"  {now - self.rec_at:.1f} s  (let go to stop)"
         if self.status == "WAITING":
-            label += "  (press the button)"
+            label += "  (hold the button to talk)"
         out = ["\x1b[H\x1b[2J", f"\x1b[1;97;{COLOURS[self.status]}m   {label:<40}\x1b[0m", ""]
         out.append(f"  port: {self.port or '-'}    pico sees: {self.wiring or '-'}")
         out.append("")
