@@ -325,6 +325,7 @@ int& g_max_mm = g_tracker.max_mm;
 uint32_t g_frame_at = 0, g_seen_at = 0;
 
 uint8_t g_win[30], g_raw_pending[30];  // rolling window of the last 30 bytes
+bool g_rlog = false;  // "!rlog 1": print every radar frame over USB for the laptop's recorder
 
 bool radar_poll() {
   bool got = false;
@@ -340,6 +341,14 @@ bool radar_poll() {
       g_frame = g_tracker.update(f);
       g_frame_at = now_ms();
       got = true;
+      if (g_rlog) {  // "R <pico ms> x,y,v x,y,v x,y,v": mm, mm, cm/s as the radar sent them; "-" = empty
+        printf("R %lu", (unsigned long)g_frame_at);
+        for (const auto& tg : f.t) {
+          if (tg.present) printf(" %d,%d,%d", tg.x_mm, tg.y_mm, tg.speed_cms);
+          else printf(" -");
+        }
+        printf("\n");
+      }
     }
   }
   if (got)
@@ -1502,7 +1511,8 @@ bool tick(uint32_t t, uint8_t r, uint8_t g, uint8_t b) {
 
 void command(const char* s) {
   int a, b, c;
-  if (sscanf(s, "inv %d", &a) == 1) g_invert = a != 0;
+  if (sscanf(s, "rlog %d", &a) == 1) { g_rlog = a != 0; printf("rlog %d\n", g_rlog); return; }
+  else if (sscanf(s, "inv %d", &a) == 1) g_invert = a != 0;
   else if (sscanf(s, "mad %x", &a) == 1) g_madctl = uint8_t(a);
   else if (sscanf(s, "tmap %d %d %d", &a, &b, &c) == 3) { g_tswap = a; g_tfx = b; g_tfy = c; }
   else if (strcmp(s, "mirror") == 0) g_mirror = !g_mirror;
