@@ -206,5 +206,7 @@ def clean_for_speech(text):
 
 
 def strip_tag(text):
-    """Drop a leading '[time, spoken]' tag the model sometimes copies from the message."""
-    return re.sub(r"^\s*\[[^\]]{0,40}\]\s*", "", text)
+    """Drop a leading time/source tag the model sometimes copies from the message, with or
+    without brackets: '[2026-12-07 19:44:16, spoken] ', '7:44 PM, spoken: '."""
+    text = re.sub(r"^\s*\[[^\]]{0,40}\]\s*", "", text)
+    return re.sub(r"^\s*\d[\d\-: ]*(?:[ap]\.?m\.?)?\s*,\s*(?:spoken|typed)\s*[:\-\u2014]?\s*", "", text, flags=re.I)
