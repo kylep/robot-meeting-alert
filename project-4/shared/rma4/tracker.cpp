@@ -9,7 +9,17 @@ RadarFrame Tracker::update(const RadarFrame& raw) {
   for (int i = 0; i < 3; ++i) {
     const Target& t = raw.t[i];
     float d = std::hypot(float(t.x_mm), float(t.y_mm));
-    if (t.present && d <= max_mm) {
+    // A real person always wobbles by a few mm between frames, even sitting still. A
+    // target whose x,y stays exactly the same is a ghost the radar has latched onto
+    // (seen in a room recording: frozen for 15 s where the camera showed nobody).
+    if (t.present && t.x_mm == last_x_[i] && t.y_mm == last_y_[i]) {
+      if (same_[i] < kFrozen) ++same_[i];
+    } else {
+      same_[i] = 0;
+    }
+    last_x_[i] = t.present ? t.x_mm : int16_t(0);
+    last_y_[i] = t.present ? t.y_mm : int16_t(0);
+    if (t.present && d <= max_mm && same_[i] < kFrozen) {
       run_[i] = run_[i] < kConfirm ? run_[i] + 1 : kConfirm;
       missed_[i] = 0;
       held_[i] = t;

@@ -12,13 +12,15 @@ class Tracker {
   static constexpr int kMergeMm = 500;         // two targets closer than this are one person
   static constexpr int kEchoGapMm = 600;       // a target this much farther than another...
   static constexpr float kEchoAngle = 0.21f;   // ...within ~12 degrees of it is its echo
+  static constexpr int kFrozen = 10;           // identical x,y this many frames in a row = a ghost
 
   int max_mm = 2000;  // ignore anything farther than this
 
   RadarFrame update(const RadarFrame& raw);
 
  private:
-  int run_[3] = {}, missed_[3] = {}, age_[3] = {};
+  int run_[3] = {}, missed_[3] = {}, age_[3] = {}, same_[3] = {};
+  int16_t last_x_[3] = {}, last_y_[3] = {};
   float sx_[3] = {}, sy_[3] = {};
   Target held_[3];
 };

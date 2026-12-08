@@ -1541,6 +1541,11 @@ void command(const char* s) {
     if (g_btn_down) { g_talk_live = true; play({{2500, 120}}); }
     return;
   }
+  else if (sscanf(s, "beeps %d", &a) == 1) {  // "!beeps N": N short beeps, for scripts on the laptop
+    if (a == 1) play({{2500, 150}});
+    else if (a >= 2) play({{2500, 150}, {0, 120}, {2500, 150}});
+    return;
+  }
   else if (sscanf(s, "rlog %d", &a) == 1) { g_rlog = a != 0; printf("rlog %d\n", g_rlog); return; }
   else if (sscanf(s, "inv %d", &a) == 1) g_invert = a != 0;
   else if (sscanf(s, "mad %x", &a) == 1) g_madctl = uint8_t(a);

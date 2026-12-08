@@ -30,8 +30,20 @@ static int count(const RadarFrame& f) {
   return n;
 }
 
-// Feed the same frame n times; return the last output.
+// Feed the same frame n times, with the 1 mm wobble a real person has; return the last output.
 static RadarFrame feed(Tracker& tr, const RadarFrame& f, int n) {
+  RadarFrame out;
+  for (int i = 0; i < n; ++i) {
+    RadarFrame w = f;
+    for (Target& t : w.t)
+      if (t.present) t.x_mm = int16_t(t.x_mm + i % 2);
+    out = tr.update(w);
+  }
+  return out;
+}
+
+// Feed the exact same frame n times (no wobble at all).
+static RadarFrame feed_frozen(Tracker& tr, const RadarFrame& f, int n) {
   RadarFrame out;
   for (int i = 0; i < n; ++i) out = tr.update(f);
   return out;
@@ -96,7 +108,14 @@ int main() {
   {  // smoothing converges to the reading
     Tracker tr;
     RadarFrame out = feed(tr, one, 40);
-    CHECK(out.t[0].x_mm == 100 && out.t[0].y_mm == 1000);
+    CHECK(out.t[0].x_mm >= 100 && out.t[0].x_mm <= 101 && out.t[0].y_mm == 1000);
+  }
+  {  // a target frozen to the mm is a ghost: dropped once frozen, back when it moves
+    Tracker tr;
+    CHECK(count(feed(tr, one, 15)) == 1);
+    CHECK(count(feed_frozen(tr, one, Tracker::kFrozen + Tracker::kMiss + 1)) == 0);
+    CHECK(count(feed_frozen(tr, one, 50)) == 0);
+    CHECK(count(feed(tr, one, Tracker::kConfirm + 1)) == 1);
   }
   if (g_fail) return 1;
   std::printf("tracker: all passed\n");
