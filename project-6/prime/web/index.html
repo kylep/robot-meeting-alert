@@ -145,6 +145,7 @@ es.onmessage = e => {
   drawRadar(s.radar.raw, s.radar.people);
   const names = [...new Set(s.faces.filter(f => f.id !== "?").map(f => f.name))];
   $("who").textContent = names.length ? " — " + names.join(", ") : "";
+  if (s.camera.frames < lastFrame) lastFrame = -1;  // robot-prime restarted: its count began again
   if (s.camera.frames - lastFrame >= s.camera.every || (lastFrame < 0 && s.camera.frames > 0)) {
     lastFrame = s.camera.frames;
     $("frame").src = "/frame.jpg?n=" + lastFrame;
