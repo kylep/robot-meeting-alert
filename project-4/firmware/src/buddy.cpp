@@ -419,6 +419,9 @@ constexpr uint32_t kReturnMs = 1000;  // lost someone: the pupils glide home ove
 
 // Draws the face into x 0..w. Returns the band that changes every frame (the eyes) in
 // band_y / band_h; when the rest of the face changes too, g_face_key changes.
+int g_mouth = 0;           // "!mouth N": how open the mouth is, 0-100, while the laptop talks
+uint32_t g_mouth_at = 0;  // when the last !mouth arrived
+
 void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   fill(0, kBarH, w, H - kBarH, BG);
   const bool full = w > kEyesW;
@@ -511,13 +514,30 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   const int A = int(sr * (0.45f + 0.55f * open)), B = int(sr * (0.25f + 0.75f * open));
   const int sw = int(k * (3.0f + 2.0f * open)) + 1;
   const int sy0 = scy + sr / 2 - B / 2;  // keep the top of the smile where it was
-  for (int dy = B / 2; dy <= B; ++dy)
-    for (int dx = -A; dx <= A; ++dx) {
-      float o2 = float(dx * dx) / (A * A) + float(dy * dy) / (B * B);
-      float ia = float(A - sw), ib = float(B - sw);
-      float i2 = ia > 0 && ib > 0 ? float(dx * dx) / (ia * ia) + float(dy * dy) / (ib * ib) : 2;
-      if (o2 <= 1.0f && i2 >= 1.0f) g_fb[(sy0 + dy) * W + scx + dx] = WHITE;
-    }
+  // Talking ("!mouth N" from the laptop while it speaks): an open mouth whose height follows
+  // the loudness. Opens fast, closes over ~80 ms, and shuts if the laptop goes quiet.
+  static float mouth = 0;
+  float mouth_want = int32_t(t - g_mouth_at) < 250 ? g_mouth / 100.0f : 0.0f;
+  mouth += (mouth_want - mouth) * (mouth_want > mouth ? 0.8f : 1.0f - std::exp(-dt / 0.08f));
+  if (mouth > 0.03f) {
+    const int ha = int(sr * 0.6f), hb = int(sr * (0.12f + 0.38f * mouth)), mcy = scy + sr / 2;
+    const float ia = float(ha - sw), ib = float(hb - sw);
+    for (int dy = -hb; dy <= hb; ++dy)
+      for (int dx = -ha; dx <= ha; ++dx) {
+        float o2 = float(dx * dx) / (ha * ha) + float(dy * dy) / (hb * hb);
+        if (o2 > 1.0f) continue;
+        float i2 = ib > 0 ? float(dx * dx) / (ia * ia) + float(dy * dy) / (ib * ib) : 2;
+        g_fb[(mcy + dy) * W + scx + dx] = i2 >= 1.0f ? WHITE : rgb(110, 20, 35);
+      }
+  } else {
+    for (int dy = B / 2; dy <= B; ++dy)
+      for (int dx = -A; dx <= A; ++dx) {
+        float o2 = float(dx * dx) / (A * A) + float(dy * dy) / (B * B);
+        float ia = float(A - sw), ib = float(B - sw);
+        float i2 = ia > 0 && ib > 0 ? float(dx * dx) / (ia * ia) + float(dy * dy) / (ib * ib) : 2;
+        if (o2 <= 1.0f && i2 >= 1.0f) g_fb[(sy0 + dy) * W + scx + dx] = WHITE;
+      }
+  }
   // The zzz arrive one at a time, at 7, 8 and 9 seconds, then stay.
   const int nz = since < 7000 ? 0 : (since >= 9000 ? 3 : 1 + (since - 7000) / 1000);
   if (asleep)
@@ -532,6 +552,7 @@ void draw_eyes(uint32_t t, int w, int& band_y, int& band_h) {
   static float last_open = -1;
   if (asleep) zzz_until = t + 1000;
   if (std::fabs(open - last_open) > 0.001f) smile_until = t + 300;  // smile is changing
+  if (mouth > 0.005f || mouth_want > 0) smile_until = t + 300;  // talking
   last_open = open;
   if (int32_t(smile_until - t) > 0) band_h = scy + sr + 4 - band_y;  // reach down to the smile
   if (int32_t(zzz_until - t) > 0) {
@@ -1539,6 +1560,11 @@ void command(const char* s) {
   int a, b, c;
   if (strcmp(s, "beep") == 0) {  // the recorder's mic is live
     if (g_btn_down) { g_talk_live = true; play({{2500, 120}}); }
+    return;
+  }
+  else if (sscanf(s, "mouth %d", &a) == 1) {  // sent ~20x a second while the laptop speaks
+    g_mouth = a < 0 ? 0 : (a > 100 ? 100 : a);
+    g_mouth_at = now_ms();
     return;
   }
   else if (sscanf(s, "beeps %d", &a) == 1) {  // "!beeps N": N short beeps, for scripts on the laptop

@@ -1,0 +1,4 @@
+# Speech (Apple Silicon): Kokoro voice out, Parakeet speech in. Same versions as claude-video.
+mlx-audio==0.6.0
+misaki[en]==0.9.4
+sounddevice==0.5.6

@@ -1,0 +1,405 @@
+#!/usr/bin/env python3
+"""robot-prime: the desk buddy's brain on the laptop.
+
+    make run        (or: .venv/bin/python prime.py)
+
+Shows the radar, the camera, the mic level and a chat in a browser window
+(http://127.0.0.1:8765), keeps the radar and camera history (recordings/prime/, capped),
+turns the push-to-talk button into text for a Codex session, and speaks Codex's replies
+in Kokoro's af_heart voice while the buddy's mouth moves. Ctrl-C quits; the Codex session
+ends with it and a fresh one starts next time.
+"""
+import base64
+import json
+import os
+import signal
+import sys
+import threading
+import time
+import tomllib
+import webbrowser
+from datetime import datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+from brain import Brain  # noqa: E402
+from devices import Camera, Pico  # noqa: E402
+from history import History  # noqa: E402
+from tracker import Tracker, describe  # noqa: E402
+from voice import strip_tag  # noqa: E402
+
+
+def load_config():
+    def merge(a, b):
+        for k, v in b.items():
+            a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) else v
+        return a
+    with open(os.path.join(HERE, "config.toml"), "rb") as f:
+        cfg = tomllib.load(f)
+    local = os.path.join(HERE, "config.local.toml")
+    if os.path.exists(local):
+        with open(local, "rb") as f:
+            cfg = merge(cfg, tomllib.load(f))
+    return cfg
+
+
+def parse_when(s):
+    """'now', '90' or '90 seconds ago', '14:03', '14:03:22', '2026-12-07 14:03:22' -> epoch."""
+    s = str(s).strip().lower()
+    now = time.time()
+    if s in ("", "now"):
+        return now
+    for unit, mult in (("hours ago", 3600), ("minutes ago", 60), ("seconds ago", 1),
+                       ("hour ago", 3600), ("minute ago", 60), ("s ago", 1), ("m ago", 60), ("h ago", 3600)):
+        if s.endswith(unit):
+            return now - float(s[: -len(unit)].strip()) * mult
+    try:
+        return now - float(s)
+    except ValueError:
+        pass
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M"):
+        try:
+            return datetime.strptime(s, fmt).timestamp()
+        except ValueError:
+            pass
+    for fmt in ("%H:%M:%S", "%H:%M"):
+        try:
+            t = datetime.strptime(s, fmt).time()
+        except ValueError:
+            continue
+        d = datetime.combine(datetime.now().date(), t)
+        if d.timestamp() > now + 60:
+            d -= timedelta(days=1)
+        return d.timestamp()
+    raise ValueError(f"can't read the time {s!r}; use HH:MM:SS, 'YYYY-MM-DD HH:MM:SS' or 'N seconds ago'")
+
+
+def stamp(ts):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts))
+
+
+class App:
+    def __init__(self, cfg):
+        self.cfg = cfg
+        self.stop = threading.Event()
+        self.logs = []      # (id, time, text)
+        self.chat = []      # (id, role, text)
+        self.draft = ""     # the reply as it streams in
+        self._seq = 0
+        self.lock = threading.Lock()
+        self.last_radar = (0.0, [None] * 3)
+        self.people = [None] * 3
+        self.tracker = Tracker(cfg["pico"]["radar_max_mm"])
+        self.last_frame = (0.0, None)
+        self.frame_no = 0
+        self.disk = 0
+        self.stt_info = ""
+        hist_dir = os.path.normpath(os.path.join(HERE, cfg["history"]["folder"]))
+        self.history = History(hist_dir, int(cfg["history"]["cap_gb"] * 1e9))
+        self.pico = Pico(cfg["pico"]["port"] or None, self.on_radar, self.on_button, self.log)
+        cam = cfg["camera"]
+        self.camera = Camera(cam["host"], os.path.normpath(os.path.join(HERE, cam["secrets"])),
+                             cam["size"], cam["fps"], self.on_frame, self.log)
+        from voice import Ears, Mouth
+        v = cfg["voice"]
+        self.ears = Ears(v["stt_model"], self.log)
+        self.mouth = Mouth(v["tts_model"], v["voice"], v["speed"],
+                           lambda n: self.pico.send(f"!mouth {n}"), self.log)
+        b = dict(cfg["brain"], workdir=os.path.join(HERE, "workspace"))
+        os.makedirs(b["workdir"], exist_ok=True)
+        self.brain = Brain(b, self.tools(), self.on_delta, self.on_reply, self.on_event, self.log)
+
+    # ------------------------------------------------------------------ events
+    def _next(self):
+        self._seq += 1
+        return self._seq
+
+    def log(self, text):
+        with self.lock:
+            self.logs.append((self._next(), time.strftime("%H:%M:%S"), text))
+            del self.logs[:-300]
+        print(time.strftime("%H:%M:%S"), text, flush=True)
+
+    def say_chat(self, role, text):
+        with self.lock:
+            self.chat.append((self._next(), role, text))
+            del self.chat[:-200]
+
+    def on_radar(self, ts, raw):
+        self.history.add_radar(ts, raw)
+        self.people = self.tracker.update(raw)
+        self.last_radar = (ts, raw)
+
+    def on_frame(self, ts, jpeg):
+        self.history.add_frame(ts, jpeg)
+        self.last_frame = (ts, jpeg)
+        self.frame_no += 1
+
+    def on_button(self, down):
+        if down:
+            self.talk_start()
+        else:
+            threading.Thread(target=self.talk_end, daemon=True).start()
+
+    def talk_start(self):
+        self.mouth.hush()  # pressing the button interrupts the buddy
+        try:
+            self.ears.start()
+        except Exception as e:
+            self.log(f"mic failed: {e}")
+            return
+        self.pico.send("!beep")  # "talk now"
+
+    def talk_end(self):
+        text, secs, took = self.ears.stop()
+        if secs:
+            self.stt_info = f"{secs:.1f} s heard, {took:.2f} s to transcribe"
+        if text:
+            self.say_chat("you", text)
+            self.brain.ask(text, "voice")
+        elif secs >= 0.3:
+            self.log("didn't catch any words")
+
+    def on_delta(self, d):
+        self.draft += d
+        self.mouth.feed(d)
+
+    def on_reply(self, text):
+        self.mouth.flush()
+        self.draft = ""
+        self.say_chat("buddy", strip_tag(text))
+
+    def on_event(self, kind, text):
+        self.say_chat(kind, text)
+
+    # ------------------------------------------------------------------ Codex's tools
+    def radar_people_at(self, ts):
+        rows = self.history.radar_window(ts - 3, ts)
+        if not rows:
+            return None, []
+        tr = Tracker(self.cfg["pico"]["radar_max_mm"])
+        out = [None] * 3
+        for _, raw in rows:
+            out = tr.update(raw)
+        return rows[-1][0], [describe(p) for p in out if p]
+
+    def tools(self):
+        when = {"type": "object", "properties": {"time": {"type": "string", "description":
+                "Local time: 'HH:MM:SS' (today), 'YYYY-MM-DD HH:MM:SS', or 'N seconds ago' / 'N minutes ago'."}},
+                "required": ["time"]}
+        span = {"type": "object", "properties": {
+            "start": {"type": "string", "description": "Start, same formats as radar_at's time."},
+            "end": {"type": "string", "description": "End, same formats; 'now' for now."}},
+            "required": ["start", "end"]}
+        none = {"type": "object", "properties": {}}
+
+        def text(obj):
+            return [{"type": "inputText", "text": json.dumps(obj)}]
+
+        def radar_now(_):
+            ts, raw = self.last_radar
+            if time.time() - ts > 3:
+                return text({"error": "no radar readings in the last 3 seconds (Pico unplugged?)"})
+            return text({"time": stamp(ts), "people": [describe(p) for p in self.people if p]})
+
+        def radar_at(a):
+            ts = parse_when(a["time"])
+            got, people = self.radar_people_at(ts)
+            if got is None:
+                return text({"error": f"no radar history around {stamp(ts)}"})
+            return text({"time": stamp(got), "people": people})
+
+        def radar_between(a):
+            t0, t1 = parse_when(a["start"]), parse_when(a["end"])
+            if t1 - t0 > 7 * 86400:
+                return text({"error": "at most 7 days at a time"})
+            rows = self.history.radar_window(t0, t1)
+            tr = Tracker(self.cfg["pico"]["radar_max_mm"])
+            changes, last_n = [], None
+            for ts, raw in rows:
+                n = sum(1 for p in tr.update(raw) if p)
+                if n != last_n:
+                    changes.append((ts, n))
+                    last_n = n
+            # merge flickers shorter than 5 s, then keep it short
+            merged = []
+            for i, (ts, n) in enumerate(changes):
+                nxt = changes[i + 1][0] if i + 1 < len(changes) else t1
+                if nxt - ts >= 5 or i == 0:
+                    if not merged or merged[-1][1] != n:
+                        merged.append((ts, n))
+            merged = merged[-80:]
+            return text({"from": stamp(t0), "to": stamp(t1), "readings": len(rows),
+                         "people_count_changes": [{"time": stamp(ts), "people": n} for ts, n in merged]})
+
+        def image(ts, jpeg):
+            return [{"type": "inputText", "text": f"Camera frame taken at {stamp(ts)}."},
+                    {"type": "inputImage", "imageUrl": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}]
+
+        def camera_now(_):
+            ts, jpeg = self.last_frame
+            if not jpeg or time.time() - ts > 5:
+                return text({"error": "no camera picture in the last 5 seconds (camera off?)"})
+            return image(ts, jpeg)
+
+        def camera_at(a):
+            ts = parse_when(a["time"])
+            got = self.history.frame_at(ts)
+            if not got:
+                return text({"error": f"no saved camera picture near {stamp(ts)}"})
+            return image(*got)
+
+        return {
+            "radar_now": ("Where people are right now, from the radar (up to 3 people, distance and direction).", none, radar_now),
+            "radar_at": ("Where people were at a past moment, from the saved radar history.", when, radar_at),
+            "radar_between": ("How many people were in front of the robot over a time span: the times the count changed.", span, radar_between),
+            "camera_now": ("The camera's latest picture of the room in front of the robot.", none, camera_now),
+            "camera_at": ("The saved camera picture nearest a past moment. Older history keeps fewer pictures (1 a second after an hour, 1 per 10 s after a day, 1 a minute after a week).", when, camera_at),
+        }
+
+    # ------------------------------------------------------------------ upkeep
+    def housekeeping(self):
+        last_compact = 0.0
+        while not self.stop.wait(1):
+            self.history.flush()
+            if time.time() - last_compact > 600:
+                last_compact = time.time()
+                try:
+                    self.history.compact()
+                    self.disk = self.history.usage()
+                except OSError as e:
+                    self.log(f"history upkeep failed: {e}")
+
+    def snapshot(self, since_log, since_chat):
+        ts, raw = self.last_radar
+        fresh = time.time() - ts < 2
+        with self.lock:
+            logs = [l for l in self.logs if l[0] > since_log]
+            chat = [c for c in self.chat if c[0] > since_chat]
+        return {
+            "radar": {"raw": raw if fresh else [None] * 3, "people": self.people if fresh else [None] * 3,
+                      "status": self.pico.status, "frames": self.pico.frames},
+            "camera": {"status": self.camera.status, "frames": self.frame_no, "every": self.cfg["camera"]["ui_every"]},
+            "mic": {"on": self.ears.recording, "level": round(self.ears.level, 3), "info": self.stt_info},
+            "voice": {"speaking": self.mouth.speaking,
+                      "latency": round(self.mouth.last_latency, 2) if self.mouth.last_latency else None},
+            "brain": {"status": self.brain.status, "busy": self.brain.busy, "draft": strip_tag(self.draft)},
+            "disk": self.disk, "cap": self.history.cap,
+            "logs": logs, "chat": chat,
+        }
+
+    def start(self):
+        for target in (self.pico.run, self.camera.run, self.mouth.run, self.brain.run):
+            threading.Thread(target=target, args=(self.stop,), daemon=True).start()
+        threading.Thread(target=self.housekeeping, daemon=True).start()
+        def load_models():
+            try:
+                self.mouth.load()
+                self.ears.load()
+            except Exception as e:
+                self.log(f"model load failed: {e}")
+        threading.Thread(target=load_models, daemon=True).start()
+
+    def shutdown(self):
+        self.stop.set()
+        self.brain.stop()
+        self.pico.send("!mouth 0")
+        self.history.close()
+
+
+def make_handler(app):
+    web = os.path.join(HERE, "web")
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, ctype):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path in ("/", "/index.html"):
+                with open(os.path.join(web, "index.html"), "rb") as f:
+                    self._send(200, f.read(), "text/html; charset=utf-8")
+            elif self.path.startswith("/frame.jpg"):
+                _, jpeg = app.last_frame
+                if jpeg:
+                    self._send(200, jpeg, "image/jpeg")
+                else:
+                    self._send(404, b"", "text/plain")
+            elif self.path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                since_log = since_chat = 0
+                try:
+                    while not app.stop.is_set():
+                        s = app.snapshot(since_log, since_chat)
+                        if s["logs"]:
+                            since_log = s["logs"][-1][0]
+                        if s["chat"]:
+                            since_chat = s["chat"][-1][0]
+                        self.wfile.write(b"data: " + json.dumps(s).encode() + b"\n\n")
+                        self.wfile.flush()
+                        time.sleep(0.15)
+                except (BrokenPipeError, ConnectionResetError):
+                    pass
+            else:
+                self._send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                body = json.loads(self.rfile.read(n) or b"{}")
+            except ValueError:
+                body = {}
+            if self.path == "/chat":
+                t = str(body.get("text", "")).strip()
+                if t:
+                    app.mouth.hush()
+                    app.say_chat("you", t)
+                    app.brain.ask(t, "typed")
+                self._send(204, b"", "text/plain")
+            elif self.path == "/talk":
+                app.on_button(bool(body.get("down")))
+                self._send(204, b"", "text/plain")
+            elif self.path == "/hush":
+                app.mouth.hush()
+                self._send(204, b"", "text/plain")
+            else:
+                self._send(404, b"not found", "text/plain")
+
+    return H
+
+
+def main():
+    cfg = load_config()
+    app = App(cfg)
+    app.start()
+    port = cfg["web"]["port"]
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    server.daemon_threads = True
+    url = f"http://127.0.0.1:{port}/"
+    app.log(f"robot-prime window: {url}")
+    if cfg["web"]["open_browser"]:
+        threading.Timer(0.5, webbrowser.open, args=(url,)).start()
+
+    def quit_(*_):
+        app.log("quitting")
+        app.shutdown()
+        threading.Thread(target=server.shutdown, daemon=True).start()
+    signal.signal(signal.SIGINT, quit_)
+    signal.signal(signal.SIGTERM, quit_)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

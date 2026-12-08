@@ -11,6 +11,7 @@ step, made to teach electronics and programming to young kids along the way.
 | [Project 3](project-3/) | The finished product: same board, now on Wi-Fi from a phone charger; the Mac app reads your calendar and the robot glows green / amber / red and plays a melody when a meeting starts | Built and tested in software (2026-11-01); flashing and hardware test next |
 | [Project 3b](project-3b/) | Experimental: the project 3 app on **Windows**, reading a classic Outlook calendar (or any secret iCal link, which also works in the Mac app) | Builds in CI and cross-compiles; not yet tried on a real Windows PC |
 | [Project 4](project-4/) | The desk buddy: a 3.5" touch screen and a 24 GHz people-tracking radar on the project 3 board. Eyes that follow you and doze off, radar views, a run-around radar game (ZONE DASH), and a meeting-status dot | Working on real hardware (2026-12-02). Next: a driving robot (motors, pan-tilt camera, mic, speaker) with the laptop as its brain |
+| [Project 6](project-6/) | robot-prime: the buddy's brain on the laptop. Hold the button and talk; a Codex session answers out loud (Kokoro voice) while the buddy's mouth moves, and can look through the camera and radar, now or back in time | Working (2026-12-07), laptop mic and speakers for now |
 
 ## The finished board
 

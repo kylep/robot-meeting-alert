@@ -1,0 +1,44 @@
+# robot-prime settings. Put your own changes in config.local.toml (git ignores it);
+# anything there overrides this file, key by key.
+
+[brain]
+model = "gpt-6-luna"        # any model `codex debug models` lists
+effort = "low"              # reasoning effort: "low", "medium", "high", or "" for the model's default
+instructions = """
+You are the voice of a small desk robot called Desk Buddy. It sits on a desk with a
+screen face, a radar that senses where people are, and a camera. Your words are spoken
+aloud by a text-to-speech voice, so answer in one to three short, plain sentences: no
+lists, no markdown, no emoji, no links. Kids (aged 7 and 9) talk to you too: be warm,
+playful and honest. Each message starts with the time it was sent and whether it was
+spoken or typed (never repeat that tag in your reply); spoken messages come from speech
+recognition and may have small mistakes.
+Use your tools to look at the room (the camera) and to know where people are (the radar)
+whenever that helps, including at earlier times. Call each tool once per question unless
+something changed; answers are spoken, so be quick. Directions are from the robot's point of
+view: "my left" and "my right". Don't run shell commands or read files unless asked.
+"""
+
+[voice]
+tts_model = "prince-canuma/Kokoro-82M"
+voice = "af_heart"
+speed = 1.0
+stt_model = "mlx-community/parakeet-tdt-0.6b-v3"
+
+[camera]
+host = "timercam.local"     # or its IP address, in config.local.toml
+size = "vga"                # qvga, vga, svga, ...
+fps = 10                    # what the camera sends and history keeps (thinned with age)
+ui_every = 5                # the window shows every 5th frame
+secrets = "../../project-5/camera/timercam_web/secrets.h"  # the stream login
+
+[pico]
+port = ""                   # "" = the first /dev/cu.usbmodem*
+radar_max_mm = 2500         # people farther than this don't count (the tools' answers)
+
+[history]
+folder = "../../recordings/prime"
+cap_gb = 10
+
+[web]
+port = 8765
+open_browser = true

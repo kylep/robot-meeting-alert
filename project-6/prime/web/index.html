@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Robot Prime</title>
+<style>
+  :root {
+    --bg: #0f1218; --panel: #171b23; --line: #262c38; --text: #e6e9ef; --dim: #8a93a6;
+    --accent: #5fb3ff; --person: #ffb347; --raw: #59627a; --you: #24344d; --buddy: #20302a;
+    --warn: #ff6b6b; --ok: #4cd18a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  .app { display: grid; height: 100vh; gap: 10px; padding: 10px;
+    grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.1fr);
+    grid-template-rows: minmax(0, 1.15fr) minmax(0, 1fr) auto; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px; min-height: 0; display: flex; flex-direction: column; }
+  h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em;
+    text-transform: uppercase; color: var(--dim); display: flex; justify-content: space-between; gap: 8px; }
+  h2 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  #cam { grid-column: 1; grid-row: 1; }
+  #cam img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border-radius: 6px; background: #000; display: block; }
+  #radar { grid-column: 1; grid-row: 2; }
+  #radar canvas { width: 100%; flex: 1; min-height: 0; }
+  #chat { grid-column: 2; grid-row: 1 / 3; }
+  #msgs { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+  .m { padding: 7px 10px; border-radius: 8px; max-width: 88%; white-space: pre-wrap; word-wrap: break-word; }
+  .m.you { background: var(--you); align-self: flex-end; }
+  .m.buddy { background: var(--buddy); align-self: flex-start; }
+  .m.tool, .m.error { font: 12px ui-monospace, Menlo, monospace; color: var(--dim); align-self: flex-start; padding: 2px 10px; }
+  .m.error { color: var(--warn); }
+  .m.draft { opacity: .7; }
+  form { display: flex; gap: 8px; margin-top: 8px; }
+  input[type=text] { flex: 1; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+    border-radius: 8px; padding: 9px 10px; font: inherit; }
+  button { background: var(--line); color: var(--text); border: 0; border-radius: 8px; padding: 0 14px; font: inherit; cursor: pointer; }
+  button.talk { background: #2b3b55; }
+  button.talk.on { background: var(--warn); }
+  #bottom { grid-column: 1 / 3; grid-row: 3; display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 10px; }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; }
+  .stats b { color: var(--dim); font-weight: 400; }
+  .meter { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin-top: 4px; }
+  .meter i { display: block; height: 100%; width: 0; background: var(--ok); transition: width .1s; }
+  #logs { font: 12px ui-monospace, Menlo, monospace; color: var(--dim); height: 110px; overflow-y: auto; white-space: pre-wrap; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--dim); margin-right: 6px; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--warn); }
+  #gone { display: none; position: fixed; inset: 0; background: rgba(0,0,0,.7); color: var(--text);
+    align-items: center; justify-content: center; font-size: 18px; }
+  @media (max-width: 800px) {
+    .app { grid-template-columns: 1fr; grid-template-rows: 50vh 40vh 60vh auto; height: auto; }
+    #cam, #radar, #chat, #bottom { grid-column: 1; grid-row: auto; }
+    #bottom { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="panel" id="cam">
+    <h2>Camera <span id="camst"></span></h2>
+    <img id="frame" alt="camera">
+  </section>
+  <section class="panel" id="radar">
+    <h2>Radar <span id="radst"></span></h2>
+    <canvas id="fan"></canvas>
+  </section>
+  <section class="panel" id="chat">
+    <h2>Chat <span id="brainst"></span></h2>
+    <div id="msgs"></div>
+    <form id="f">
+      <input type="text" id="t" placeholder="Type to the buddy, or hold its button (or this one) to talk" autocomplete="off">
+      <button type="button" class="talk" id="talk" title="Hold to talk">🎤</button>
+      <button>Send</button>
+    </form>
+  </section>
+  <div id="bottom">
+    <section class="panel">
+      <h2>Status</h2>
+      <div class="stats">
+        <b>Mic</b><span><span id="micst">off</span><div class="meter"><i id="lvl"></i></div></span>
+        <b>Voice</b><span id="voicest">—</span>
+        <b>History</b><span id="disk">—</span>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Log</h2>
+      <div id="logs"></div>
+    </section>
+  </div>
+</div>
+<div id="gone">robot-prime isn't running. Start it with <code>&nbsp;make run&nbsp;</code>, then reload.</div>
+<script>
+const $ = id => document.getElementById(id);
+const msgs = $("msgs"), logs = $("logs"), fan = $("fan");
+let lastFrame = -1, draftEl = null;
+
+function status(el, text, good) {
+  el.innerHTML = `<i class="dot ${good ? "ok" : "bad"}"></i>${text}`;
+}
+function addMsg(role, text) {
+  const d = document.createElement("div");
+  d.className = "m " + role;
+  d.textContent = role === "tool" ? "→ " + text : text;
+  msgs.insertBefore(d, draftEl);
+  msgs.scrollTop = msgs.scrollHeight;
+}
+function drawRadar(raw, people) {
+  const r = fan.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  fan.width = r.width * dpr; fan.height = r.height * dpr;
+  const c = fan.getContext("2d"); c.scale(dpr, dpr);
+  const W = r.width, H = r.height, cx = W / 2, cy = H - 8, R = Math.min(H - 16, W / 2 / Math.sin(Math.PI / 3)), maxmm = 3000;
+  c.strokeStyle = "#262c38"; c.fillStyle = "#1c2230"; c.lineWidth = 1;
+  c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, R, -Math.PI / 2 - Math.PI / 3, -Math.PI / 2 + Math.PI / 3); c.closePath(); c.fill(); c.stroke();
+  c.fillStyle = "#8a93a6"; c.font = "11px -apple-system, sans-serif";
+  for (const m of [1, 2, 3]) {
+    const rr = R * m * 1000 / maxmm;
+    c.beginPath(); c.arc(cx, cy, rr, -Math.PI / 2 - Math.PI / 3, -Math.PI / 2 + Math.PI / 3); c.stroke();
+    c.fillText(m + " m", cx + 4, cy - rr + 12);
+  }
+  // Drawn as a mirror, like the buddy's screen: you walk right, your dot goes right.
+  const pt = t => [cx - t[0] / maxmm * R, cy - t[1] / maxmm * R];
+  for (const t of raw) if (t) { const [x, y] = pt(t); c.fillStyle = "#59627a"; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+  for (const t of people) if (t) {
+    const [x, y] = pt(t); c.fillStyle = "#ffb347"; c.beginPath(); c.arc(x, y, 9, 0, 7); c.fill();
+    c.fillStyle = "#e6e9ef"; c.fillText((Math.hypot(t[0], t[1]) / 1000).toFixed(1) + " m", x + 12, y + 4);
+  }
+}
+function gb(n) { return (n / 1e9).toFixed(2) + " GB"; }
+
+const es = new EventSource("/events");
+es.onopen = () => { $("gone").style.display = "none"; };
+es.onerror = () => { $("gone").style.display = "flex"; };
+es.onmessage = e => {
+  const s = JSON.parse(e.data);
+  status($("radst"), s.radar.status, s.radar.status === "ok");
+  status($("camst"), s.camera.status, s.camera.status === "ok");
+  status($("brainst"), s.brain.status, !/fail|stopped/i.test(s.brain.status));
+  drawRadar(s.radar.raw, s.radar.people);
+  if (s.camera.frames - lastFrame >= s.camera.every || (lastFrame < 0 && s.camera.frames > 0)) {
+    lastFrame = s.camera.frames;
+    $("frame").src = "/frame.jpg?n=" + lastFrame;
+  }
+  $("micst").textContent = s.mic.on ? "listening" : ("off" + (s.mic.info ? " · last: " + s.mic.info : ""));
+  $("lvl").style.width = (s.mic.on ? Math.round(s.mic.level * 100) : 0) + "%";
+  $("talk").classList.toggle("on", s.mic.on);
+  $("voicest").textContent = (s.voice.speaking ? "speaking" : "quiet") + (s.voice.latency != null ? ` · last sentence made in ${s.voice.latency} s` : "");
+  $("disk").textContent = s.disk ? `${gb(s.disk)} of ${gb(s.cap)}` : `cap ${gb(s.cap)}`;
+  for (const [, role, text] of s.chat) addMsg(role, text);
+  if (s.brain.draft) {
+    if (!draftEl) { draftEl = document.createElement("div"); draftEl.className = "m buddy draft"; msgs.appendChild(draftEl); }
+    draftEl.textContent = s.brain.draft; msgs.scrollTop = msgs.scrollHeight;
+  } else if (draftEl) { draftEl.remove(); draftEl = null; }
+  if (s.logs.length) {
+    for (const [, t, text] of s.logs) logs.textContent += `${t}  ${text}\n`;
+    logs.scrollTop = logs.scrollHeight;
+  }
+};
+$("f").onsubmit = e => {
+  e.preventDefault();
+  const text = $("t").value.trim(); if (!text) return;
+  fetch("/chat", { method: "POST", body: JSON.stringify({ text }) });
+  $("t").value = "";
+};
+const talk = down => fetch("/talk", { method: "POST", body: JSON.stringify({ down }) });
+$("talk").addEventListener("pointerdown", () => talk(true));
+$("talk").addEventListener("pointerup", () => talk(false));
+$("talk").addEventListener("pointerleave", e => { if (e.buttons) talk(false); });
+</script>
+</body>
+</html>
