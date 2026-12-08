@@ -460,7 +460,7 @@ def make_handler(app, port):
                             since_log = s["logs"][-1][0]
                         if s["chat"]:
                             since_chat = s["chat"][-1][0]
-                        self.wfile.write(b"data: " + json.dumps(s).encode() + b"\n\n")
+                        self.wfile.write(b"data: " + json.dumps(s, default=float).encode() + b"\n\n")
                         self.wfile.flush()
                         time.sleep(0.15)
                 except (BrokenPipeError, ConnectionResetError):

@@ -178,7 +178,7 @@ class Faces:
         for box, score, kps in self.detect(img):
             e = self.embed(img, kps)
             pid, sim = self.identify(e)
-            x1, y1, x2, y2 = box
+            x1, y1, x2, y2 = (float(v) for v in box)  # plain floats: they go out as JSON
             out.append({"id": pid, "similarity": round(sim, 3), "detect": round(score, 2),
                         "box": [round(x1 / w, 3), round(y1 / h, 3), round((x2 - x1) / w, 3), round((y2 - y1) / h, 3)],
                         "size_px": int(x2 - x1), "embedding": e})
