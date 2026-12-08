@@ -21,6 +21,7 @@
     padding: 10px; min-height: 0; display: flex; flex-direction: column; }
   h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; letter-spacing: .06em;
     text-transform: uppercase; color: var(--dim); display: flex; justify-content: space-between; gap: 8px; }
+  #who { color: var(--person); font-weight: 600; text-transform: none; letter-spacing: 0; }
   h2 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
   #cam { grid-column: 1; grid-row: 1; }
   #cam img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border-radius: 6px; background: #000; display: block; }
@@ -60,7 +61,7 @@
 <body>
 <div class="app">
   <section class="panel" id="cam">
-    <h2>Camera <span id="camst"></span></h2>
+    <h2><span>Camera<b id="who"></b></span> <span id="camst"></span></h2>
     <img id="frame" alt="camera">
   </section>
   <section class="panel" id="radar">
@@ -142,6 +143,8 @@ es.onmessage = e => {
   status($("camst"), s.camera.status, s.camera.status === "ok");
   status($("brainst"), s.brain.status, !/fail|stopped/i.test(s.brain.status));
   drawRadar(s.radar.raw, s.radar.people);
+  const names = [...new Set(s.faces.filter(f => f.id !== "?").map(f => f.name))];
+  $("who").textContent = names.length ? " — " + names.join(", ") : "";
   if (s.camera.frames - lastFrame >= s.camera.every || (lastFrame < 0 && s.camera.frames > 0)) {
     lastFrame = s.camera.frames;
     $("frame").src = "/frame.jpg?n=" + lastFrame;

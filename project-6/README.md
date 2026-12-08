@@ -10,6 +10,11 @@ laptop and talks to the buddy over USB and to its camera over Wi-Fi:
   af_heart voice through the laptop speakers, and the buddy's mouth moves to the words.
   Pressing the button again cuts it off. Typing in the chat box works too;
 - Codex can **look**: tools give it the radar and the camera, now or at any earlier time;
+- it **recognises faces** on the laptop (no picture leaves it): every clear face gets a
+  lasting id ("Person 2"), the camera header shows who's in view, and boxes and names are
+  drawn on the picture. Tell the buddy your name ("I'm Kyle, remember me") and that id,
+  with all its past sightings, gets your name. Codex's tools `who_is_here` and
+  `face_sightings` answer "who's here" and "who came by today";
 - it keeps the **history** of both (`recordings/prime/`, which git ignores): every camera
   frame for an hour, then 1 a second, 1 per 10 s after a day, 1 a minute after a week,
   all capped at 10 GB (the oldest goes first).
@@ -22,7 +27,7 @@ talks to the buddy over Wi-Fi and doesn't need robot-prime.
 
 ```sh
 cd prime
-make setup     # once: a Python venv with the speech models' code
+make setup     # once: a Python venv, plus the face models (models/, git-ignored)
 make run       # opens http://127.0.0.1:8765; Ctrl-C quits
 make test
 ```
@@ -42,6 +47,7 @@ make test
 | `prime.py` | starts everything, the web window, and Codex's tools |
 | `devices.py` | the Pico (radar frames, button, `!mouth`) and the camera stream |
 | `history.py` | saving, thinning and looking up radar and camera history |
+| `faces.py` | face ids: find (SCRFD), fingerprint (ArcFace), match, name, sightings log |
 | `tracker.py` | raw radar → people, the same rules as the buddy's firmware |
 | `voice.py` | mic → text (Parakeet), text → speech (Kokoro) with the mouth |
 | `brain.py` | the Codex session (`codex app-server`) and its tools |

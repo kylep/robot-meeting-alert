@@ -27,6 +27,7 @@ sys.path.insert(0, HERE)
 from brain import Brain  # noqa: E402
 from devices import Camera, Pico  # noqa: E402
 from history import History  # noqa: E402
+from faces import Faces  # noqa: E402
 from tracker import Tracker, describe  # noqa: E402
 from voice import strip_tag  # noqa: E402
 
@@ -98,6 +99,7 @@ class App:
         self.stt_info = ""
         hist_dir = os.path.normpath(os.path.join(HERE, cfg["history"]["folder"]))
         self.history = History(hist_dir, int(cfg["history"]["cap_gb"] * 1e9))
+        self.faces = Faces(os.path.join(HERE, "models"), os.path.join(hist_dir, "faces"), self.log)
         self.pico = Pico(cfg["pico"]["port"] or None, self.on_radar, self.on_button, self.log)
         cam = cfg["camera"]
         self.camera = Camera(cam["host"], os.path.normpath(os.path.join(HERE, cam["secrets"])),
@@ -250,7 +252,64 @@ class App:
                 return text({"error": f"no saved camera picture near {stamp(ts)}"})
             return image(*got)
 
+        def visible():
+            ts, faces = self.faces.current
+            if not self.faces.ready:
+                raise RuntimeError("face recognition is still loading")
+            fresh = time.time() - ts < 2
+            return ts, (faces if fresh else [])
+
+        def who_is_here(_):
+            ts, faces = visible()
+            out = []
+            for f in faces:
+                x, y, w, h = f["box"]
+                cx = x + w / 2
+                out.append({"who": f["name"], "id": f["id"], "similarity": f["similarity"],
+                            "where_in_picture": "left" if cx < 0.38 else ("right" if cx > 0.62 else "middle")})
+            return text({"time": stamp(ts) if ts else None, "faces": out,
+                         "note": "Picture left/right is the robot's left/right. 'Person N' = a face seen before but not named; 'someone' = too unclear to tell."})
+
+        def name_person(a):
+            who = str(a.get("person") or "").strip()
+            if who:
+                pid = who if who in self.faces.people else "p" + who.lower().replace("person", "").strip()
+            else:
+                _, faces = visible()
+                known = [f for f in faces if f["id"] != "?"]
+                if len(known) != 1:
+                    return text({"error": f"I need exactly one clear face in view to name it; I see {len(known)}. Or pass person='Person N'."})
+                pid = known[0]["id"]
+            old = self.faces.label(pid)
+            name = self.faces.name_id(pid, a["name"])
+            self.log(f"{old} is now named {name}")
+            return text({"ok": True, "named": f"{old} -> {name}", "note": "Their past sightings are now under this name too."})
+
+        def forget_name(a):
+            n = self.faces.forget_name(a["name"])
+            return text({"ok": n > 0, "ids_unnamed": n})
+
+        def face_sightings(a):
+            t0, t1 = parse_when(a["start"]), parse_when(a["end"])
+            out = {}
+            for who, visits in self.faces.sightings(t0, t1).items():
+                if who == "someone":
+                    continue
+                out[who] = [{"from": stamp(v[0]), "to": stamp(v[1])} for v in visits][-30:]
+            return text({"from": stamp(t0), "to": stamp(t1), "seen": out,
+                         "note": "Faces only count when the camera saw them clearly; use camera_at to look at a moment."})
+
+        named = {"type": "object", "properties": {
+            "name": {"type": "string", "description": "The person's name."},
+            "person": {"type": "string", "description": "Optional: which face, e.g. 'Person 2'. Default: the one clear face in view now."}},
+            "required": ["name"]}
+        just_name = {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
+
         return {
+            "who_is_here": ("Faces the camera sees right now, recognised on this laptop: names, or 'Person N' for a face seen before but not yet named.", none, who_is_here),
+            "name_person": ("Give a face a name, e.g. when someone says who they are. Also names all their past sightings. Only do this when the person says their name or clearly asks.", named, name_person),
+            "forget_name": ("Remove a name from the faces it was given to (they go back to 'Person N').", just_name, forget_name),
+            "face_sightings": ("Who the camera recognised over a time span, as visits (from/to times).", span, face_sightings),
             "radar_now": ("Where people are right now, from the radar (up to 3 people, distance and direction).", none, radar_now),
             "radar_at": ("Where people were at a past moment, from the saved radar history.", when, radar_at),
             "radar_between": ("How many people were in front of the robot over a time span: the times the count changed.", span, radar_between),
@@ -259,6 +318,19 @@ class App:
         }
 
     # ------------------------------------------------------------------ upkeep
+    def face_loop(self):
+        """Look for faces in the newest frame, about 3 times a second."""
+        last = 0.0
+        while not self.stop.wait(0.33):
+            ts, jpeg = self.last_frame
+            if not self.faces.ready or not jpeg or ts == last:
+                continue
+            last = ts
+            try:
+                self.faces.process(ts, jpeg)
+            except Exception as e:
+                self.log(f"face check failed: {e}")
+
     def housekeeping(self):
         last_compact = 0.0
         while not self.stop.wait(1):
@@ -271,6 +343,33 @@ class App:
                 except OSError as e:
                     self.log(f"history upkeep failed: {e}")
 
+    def faces_now(self):
+        ts, faces = self.faces.current
+        if time.time() - ts > 2:
+            return []
+        return [{"name": f["name"], "id": f["id"], "box": f["box"], "similarity": f["similarity"]} for f in faces]
+
+    def annotated_frame(self):
+        """The newest frame with boxes and names drawn on the faces (for the window)."""
+        _, jpeg = self.last_frame
+        faces = self.faces_now()
+        if not jpeg or not faces:
+            return jpeg
+        import cv2
+        import numpy as np
+        img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return jpeg
+        h, w = img.shape[:2]
+        for f in faces:
+            x, y, bw, bh = f["box"]
+            p1, p2 = (int(x * w), int(y * h)), (int((x + bw) * w), int((y + bh) * h))
+            colour = (71, 179, 255) if f["id"] != "?" else (160, 160, 160)
+            cv2.rectangle(img, p1, p2, colour, 2)
+            cv2.putText(img, f["name"], (p1[0], max(16, p1[1] - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, colour, 2)
+        ok, out = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return out.tobytes() if ok else jpeg
+
     def snapshot(self, since_log, since_chat):
         ts, raw = self.last_radar
         fresh = time.time() - ts < 2
@@ -281,6 +380,7 @@ class App:
             "radar": {"raw": raw if fresh else [None] * 3, "people": self.people if fresh else [None] * 3,
                       "status": self.pico.status, "frames": self.pico.frames},
             "camera": {"status": self.camera.status, "frames": self.frame_no, "every": self.cfg["camera"]["ui_every"]},
+            "faces": self.faces_now(),
             "mic": {"on": self.ears.recording, "level": round(self.ears.level, 3), "info": self.stt_info},
             "voice": {"speaking": self.mouth.speaking,
                       "latency": round(self.mouth.last_latency, 2) if self.mouth.last_latency else None},
@@ -293,10 +393,12 @@ class App:
         for target in (self.pico.run, self.camera.run, self.mouth.run, self.brain.run):
             threading.Thread(target=target, args=(self.stop,), daemon=True).start()
         threading.Thread(target=self.housekeeping, daemon=True).start()
+        threading.Thread(target=self.face_loop, daemon=True).start()
         def load_models():
             try:
                 self.mouth.load()
                 self.ears.load()
+                self.faces.load()
             except Exception as e:
                 self.log(f"model load failed: {e}")
         threading.Thread(target=load_models, daemon=True).start()
@@ -340,7 +442,7 @@ def make_handler(app, port):
                 with open(os.path.join(web, "index.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
             elif self.path.startswith("/frame.jpg"):
-                _, jpeg = app.last_frame
+                jpeg = app.annotated_frame()
                 if jpeg:
                     self._send(200, jpeg, "image/jpeg")
                 else:
