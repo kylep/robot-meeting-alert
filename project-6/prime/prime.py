@@ -111,7 +111,30 @@ class App:
                            lambda n: self.pico.send(f"!mouth {n}"), self.log)
         b = dict(cfg["brain"], workdir=os.path.join(HERE, "workspace"))
         os.makedirs(b["workdir"], exist_ok=True)
+        self.state_path = os.path.join(b["workdir"], "state.json")
+        self.camera.enabled = self.load_state().get("camera_on", True)
         self.brain = Brain(b, self.tools(), self.on_delta, self.on_reply, self.on_event, self.log)
+
+    # ------------------------------------------------------------------ switches
+    def load_state(self):
+        try:
+            with open(self.state_path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def set_camera(self, on):
+        """The window's camera switch. Off: the stream isn't read, nothing is recorded or
+        checked for faces, and Codex is told the camera is off. Remembered across restarts."""
+        self.camera.enabled = on
+        if not on:
+            self.last_frame = (0.0, None)
+            self.faces.current = (0.0, [])
+        state = self.load_state()
+        state["camera_on"] = on
+        with open(self.state_path, "w") as f:
+            json.dump(state, f)
+        self.log("camera switched " + ("on" if on else "off"))
 
     # ------------------------------------------------------------------ events
     def _next(self):
@@ -239,7 +262,11 @@ class App:
             return [{"type": "inputText", "text": f"Camera frame taken at {stamp(ts)}."},
                     {"type": "inputImage", "imageUrl": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}]
 
+        off = {"error": "the camera is switched off in robot-prime's window; only saved history is available"}
+
         def camera_now(_):
+            if not self.camera.enabled:
+                return text(off)
             ts, jpeg = self.last_frame
             if not jpeg or time.time() - ts > 5:
                 return text({"error": "no camera picture in the last 5 seconds (camera off?)"})
@@ -260,6 +287,8 @@ class App:
             return ts, (faces if fresh else [])
 
         def who_is_here(_):
+            if not self.camera.enabled:
+                return text(off)
             ts, faces = visible()
             out = []
             for f in faces:
@@ -379,7 +408,8 @@ class App:
         return {
             "radar": {"raw": raw if fresh else [None] * 3, "people": self.people if fresh else [None] * 3,
                       "status": self.pico.status, "frames": self.pico.frames},
-            "camera": {"status": self.camera.status, "frames": self.frame_no, "every": self.cfg["camera"]["ui_every"]},
+            "camera": {"status": self.camera.status, "frames": self.frame_no, "every": self.cfg["camera"]["ui_every"],
+                       "on": self.camera.enabled},
             "faces": self.faces_now(),
             "mic": {"on": self.ears.recording, "level": round(self.ears.level, 3), "info": self.stt_info},
             "voice": {"speaking": self.mouth.speaking,
@@ -489,6 +519,9 @@ def make_handler(app, port):
                 self._send(204, b"", "text/plain")
             elif self.path == "/talk":
                 app.on_button(bool(body.get("down")))
+                self._send(204, b"", "text/plain")
+            elif self.path == "/camera":
+                app.set_camera(bool(body.get("on")))
                 self._send(204, b"", "text/plain")
             elif self.path == "/hush":
                 app.mouth.hush()

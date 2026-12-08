@@ -132,6 +132,7 @@ class Camera:
         self.on_frame, self.log = on_frame, log
         self.frames = 0
         self.status = "starting"
+        self.enabled = True  # robot-prime's camera switch: off = don't read the stream at all
 
     def _get(self, path, auth, timeout=5):
         c = http.client.HTTPConnection(self.host, 80, timeout=timeout)
@@ -140,6 +141,10 @@ class Camera:
 
     def run(self, stop):
         while not stop.is_set():
+            if not self.enabled:
+                self.status = "off"
+                stop.wait(0.5)
+                continue
             auth = stream_login(self.secrets)
             if not auth:
                 self.status = f"no stream login in {self.secrets}"
@@ -159,7 +164,7 @@ class Camera:
                 self.log(f"camera streaming from {self.host}")
                 self.status = "ok"
                 buf = b""
-                while not stop.is_set():
+                while not stop.is_set() and self.enabled:
                     chunk = r.read1(65536) if hasattr(r, "read1") else r.read(4096)
                     if not chunk:
                         raise OSError("stream ended")

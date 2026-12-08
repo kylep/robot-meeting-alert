@@ -24,6 +24,10 @@
   #who { color: var(--person); font-weight: 600; text-transform: none; letter-spacing: 0; }
   h2 span { text-transform: none; letter-spacing: 0; font-weight: 400; }
   #cam { grid-column: 1; grid-row: 1; }
+  button.mini { padding: 2px 8px; font-size: 12px; margin-left: 8px; text-transform: none; letter-spacing: 0; }
+  #camoff { display: none; flex: 1; align-items: center; justify-content: center; color: var(--dim); background: #000; border-radius: 6px; }
+  #cam.off #frame { display: none; }
+  #cam.off #camoff { display: flex; }
   #cam img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border-radius: 6px; background: #000; display: block; }
   #radar { grid-column: 1; grid-row: 2; }
   #radar canvas { width: 100%; flex: 1; min-height: 0; }
@@ -61,8 +65,9 @@
 <body>
 <div class="app">
   <section class="panel" id="cam">
-    <h2><span>Camera<b id="who"></b></span> <span id="camst"></span></h2>
+    <h2><span>Camera<b id="who"></b></span> <span><span id="camst"></span> <button type="button" class="mini" id="camsw">Turn off</button></span></h2>
     <img id="frame" alt="camera">
+    <div id="camoff">Camera off. Nothing is being watched or recorded.</div>
   </section>
   <section class="panel" id="radar">
     <h2>Radar <span id="radst"></span></h2>
@@ -96,7 +101,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const msgs = $("msgs"), logs = $("logs"), fan = $("fan");
-let lastFrame = -1, draftEl = null;
+let lastFrame = -1, draftEl = null, camOn = true;
 
 function status(el, text, good) {
   const dot = document.createElement("i");
@@ -145,6 +150,9 @@ es.onmessage = e => {
   drawRadar(s.radar.raw, s.radar.people);
   const names = [...new Set(s.faces.filter(f => f.id !== "?").map(f => f.name))];
   $("who").textContent = names.length ? " — " + names.join(", ") : "";
+  camOn = s.camera.on;
+  $("cam").classList.toggle("off", !camOn);
+  $("camsw").textContent = camOn ? "Turn off" : "Turn on";
   if (s.camera.frames < lastFrame) lastFrame = -1;  // robot-prime restarted: its count began again
   if (s.camera.frames - lastFrame >= s.camera.every || (lastFrame < 0 && s.camera.frames > 0)) {
     lastFrame = s.camera.frames;
@@ -172,6 +180,7 @@ $("f").onsubmit = e => {
   $("t").value = "";
 };
 const talk = down => post("/talk", { down });
+$("camsw").onclick = () => post("/camera", { on: !camOn });
 $("talk").addEventListener("pointerdown", () => talk(true));
 $("talk").addEventListener("pointerup", () => talk(false));
 $("talk").addEventListener("pointerleave", e => { if (e.buttons) talk(false); });
