@@ -3,6 +3,7 @@ through the laptop speakers, with the buddy's mouth moving to the loudness."""
 import os
 import queue
 import re
+import subprocess
 import tempfile
 import threading
 import time
@@ -19,14 +20,16 @@ MOUTH_HZ = 20
 class Ears:
     """Records the laptop mic between start() and stop(); level is 0..1 for the meter."""
 
-    def __init__(self, stt_model, log):
+    def __init__(self, stt_model, device, log):
         self.log = log
+        self.device = device  # ffmpeg avfoundation input, ":default" = the Mac's default mic
         self.model_name = stt_model
         self.model = None
         self.level = 0.0
         self.recording = False
         self._chunks = []
-        self._stream = None
+        self._proc = None
+        self._thread = None
 
     def load(self):
         from mlx_audio.stt.utils import load_model
@@ -34,17 +37,30 @@ class Ears:
         self.model = load_model(self.model_name)
         self.log(f"speech recognition ready ({self.model_name.split('/')[-1]}, {time.time() - t:.1f} s)")
 
-    def _cb(self, data, frames, t, status):
-        self._chunks.append(data.copy())
-        rms = float(np.sqrt(np.mean(data.astype(np.float32) ** 2)))
-        self.level = min(1.0, rms * 8)
+    def _reader(self, proc):
+        while True:
+            try:
+                block = proc.stdout.read(MIC_RATE // 10 * 2)  # 0.1 s of 16-bit samples
+            except (ValueError, OSError):  # the pipe closed as ffmpeg stopped
+                break
+            if not block:
+                break
+            data = np.frombuffer(block, dtype=np.int16).astype(np.float32) / 32768
+            self._chunks.append(data)
+            self.level = min(1.0, float(np.sqrt(np.mean(data ** 2))) * 8)
 
     def start(self):
+        """Starts the laptop mic through ffmpeg (PortAudio deadlocked opening the mic
+        while the speaker was in use from another thread)."""
         if self.recording:
             return
         self._chunks = []
-        self._stream = sd.InputStream(samplerate=MIC_RATE, channels=1, dtype="float32", callback=self._cb)
-        self._stream.start()
+        self._proc = subprocess.Popen(
+            ["ffmpeg", "-loglevel", "error", "-f", "avfoundation", "-i", self.device,
+             "-ac", "1", "-ar", str(MIC_RATE), "-f", "s16le", "-"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self._thread = threading.Thread(target=self._reader, args=(self._proc,), daemon=True)
+        self._thread.start()
         self.recording = True
 
     def stop(self):
@@ -52,10 +68,17 @@ class Ears:
         if not self.recording:
             return "", 0.0, 0.0
         self.recording = False
-        self._stream.stop()
-        self._stream.close()
+        self._proc.terminate()
+        try:
+            _, err = self._proc.communicate(timeout=3)
+        except subprocess.TimeoutExpired:
+            self._proc.kill()
+            err = b""
+        self._thread.join(2)
         self.level = 0.0
-        audio = np.concatenate(self._chunks)[:, 0] if self._chunks else np.zeros(0, np.float32)
+        if not self._chunks and err:
+            self.log("mic: " + err.decode("utf-8", "replace").strip().splitlines()[-1][:120])
+        audio = np.concatenate(self._chunks) if self._chunks else np.zeros(0, np.float32)
         secs = len(audio) / MIC_RATE
         if secs < 0.3 or self.model is None:
             return "", secs, 0.0
@@ -117,9 +140,8 @@ class Mouth:
             self.q.put((self._gen, time.time(), text))
 
     def hush(self):
-        self._gen += 1
+        self._gen += 1  # the playing sentence stops at its next audio block
         self.pending = ""
-        sd.stop()
 
     def run(self, stop):
         while not stop.is_set():
@@ -144,18 +166,30 @@ class Mouth:
         env = [float(np.sqrt(np.mean(audio[i * hop:(i + 1) * hop] ** 2))) for i in range(n)]
         peak = max(env) if env else 1.0
         self.speaking = True
-        sd.play(audio, TTS_RATE)
+        pos = [0]
+
+        def cb(out, frames, t, status):
+            chunk = audio[pos[0]:pos[0] + frames] if gen == self._gen else audio[:0]
+            out[:len(chunk), 0] = chunk
+            out[len(chunk):, 0] = 0
+            pos[0] += len(chunk)
+            if len(chunk) < frames:
+                raise sd.CallbackStop
+
+        stream = sd.OutputStream(samplerate=TTS_RATE, channels=1, dtype="float32", callback=cb)
         t0 = time.time()
         try:
-            for i in range(n):
-                if gen != self._gen:
-                    break
-                lvl = env[i] / peak if peak > 0 else 0
-                self.send_mouth(int(min(100, max(0, (lvl - 0.08) * 130))))
-                wait = t0 + (i + 1) / MOUTH_HZ - time.time()
-                if wait > 0:
-                    time.sleep(wait)
-            sd.wait()
+            with stream:
+                for i in range(n):
+                    if gen != self._gen:
+                        break
+                    lvl = env[i] / peak if peak > 0 else 0
+                    self.send_mouth(int(min(100, max(0, (lvl - 0.08) * 130))))
+                    wait = t0 + (i + 1) / MOUTH_HZ - time.time()
+                    if wait > 0:
+                        time.sleep(wait)
+                while stream.active and gen == self._gen:
+                    time.sleep(0.02)
         finally:
             self.send_mouth(0)
             self.speaking = False

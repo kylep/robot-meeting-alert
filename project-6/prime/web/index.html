@@ -98,8 +98,11 @@ const msgs = $("msgs"), logs = $("logs"), fan = $("fan");
 let lastFrame = -1, draftEl = null;
 
 function status(el, text, good) {
-  el.innerHTML = `<i class="dot ${good ? "ok" : "bad"}"></i>${text}`;
+  const dot = document.createElement("i");
+  dot.className = "dot " + (good ? "ok" : "bad");
+  el.replaceChildren(dot, document.createTextNode(text));
 }
+const post = (path, obj) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(obj) });
 function addMsg(role, text) {
   const d = document.createElement("div");
   d.className = "m " + role;
@@ -161,10 +164,10 @@ es.onmessage = e => {
 $("f").onsubmit = e => {
   e.preventDefault();
   const text = $("t").value.trim(); if (!text) return;
-  fetch("/chat", { method: "POST", body: JSON.stringify({ text }) });
+  post("/chat", { text });
   $("t").value = "";
 };
-const talk = down => fetch("/talk", { method: "POST", body: JSON.stringify({ down }) });
+const talk = down => post("/talk", { down });
 $("talk").addEventListener("pointerdown", () => talk(true));
 $("talk").addEventListener("pointerup", () => talk(false));
 $("talk").addEventListener("pointerleave", e => { if (e.buttons) talk(false); });

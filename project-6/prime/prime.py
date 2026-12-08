@@ -104,7 +104,7 @@ class App:
                              cam["size"], cam["fps"], self.on_frame, self.log)
         from voice import Ears, Mouth
         v = cfg["voice"]
-        self.ears = Ears(v["stt_model"], self.log)
+        self.ears = Ears(v["stt_model"], v.get("mic", ":default"), self.log)
         self.mouth = Mouth(v["tts_model"], v["voice"], v["speed"],
                            lambda n: self.pico.send(f"!mouth {n}"), self.log)
         b = dict(cfg["brain"], workdir=os.path.join(HERE, "workspace"))
@@ -138,10 +138,9 @@ class App:
         self.frame_no += 1
 
     def on_button(self, down):
-        if down:
-            self.talk_start()
-        else:
-            threading.Thread(target=self.talk_end, daemon=True).start()
+        # Off the caller's thread: the Pico reader and the web server must never wait on audio.
+        self.log("button down: listening" if down else "button up")
+        threading.Thread(target=self.talk_start if down else self.talk_end, daemon=True).start()
 
     def talk_start(self):
         self.mouth.hush()  # pressing the button interrupts the buddy
@@ -309,8 +308,10 @@ class App:
         self.history.close()
 
 
-def make_handler(app):
+def make_handler(app, port):
     web = os.path.join(HERE, "web")
+    hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    origins = {f"http://{h}" for h in hosts}
 
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
@@ -324,7 +325,17 @@ def make_handler(app):
             self.end_headers()
             self.wfile.write(body)
 
+        def _host_ok(self):
+            # A web page elsewhere must not drive the buddy: refuse other Host names (DNS
+            # rebinding) and, for POSTs, other origins and non-JSON bodies (cross-site forms).
+            if self.headers.get("Host") not in hosts:
+                self._send(403, b"forbidden", "text/plain")
+                return False
+            return True
+
         def do_GET(self):
+            if not self._host_ok():
+                return
             if self.path in ("/", "/index.html"):
                 with open(os.path.join(web, "index.html"), "rb") as f:
                     self._send(200, f.read(), "text/html; charset=utf-8")
@@ -356,6 +367,12 @@ def make_handler(app):
                 self._send(404, b"not found", "text/plain")
 
         def do_POST(self):
+            if not self._host_ok():
+                return
+            if (self.headers.get("Origin") not in origins
+                    or not self.headers.get("Content-Type", "").startswith("application/json")):
+                self._send(403, b"forbidden", "text/plain")
+                return
             n = int(self.headers.get("Content-Length", 0))
             try:
                 body = json.loads(self.rfile.read(n) or b"{}")
@@ -385,7 +402,7 @@ def main():
     app = App(cfg)
     app.start()
     port = cfg["web"]["port"]
-    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app))
+    server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(app, port))
     server.daemon_threads = True
     url = f"http://127.0.0.1:{port}/"
     app.log(f"robot-prime window: {url}")
