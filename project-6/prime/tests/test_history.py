@@ -39,7 +39,7 @@ class HistoryTest(unittest.TestCase):
 
     def test_compact_thins_by_age(self):
         h = History(self.dir, 10**9)
-        old = time.time() - 2 * 3600  # 2 hours ago: 1 frame a second
+        old = float(int(time.time()) - 2 * 3600)  # 2 hours ago, on a whole second: 1 frame a second
         for i in range(50):
             h.add_frame(old + i * 0.1, jpeg(i))
         h.close()
