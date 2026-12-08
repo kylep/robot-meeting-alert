@@ -143,15 +143,19 @@ class Brain:
                 text, source = self.inbox.get(timeout=0.3)
             except queue.Empty:
                 continue
-            stamp = time.strftime("%Y-%m-%d %H:%M:%S")
-            prefix = f"[{stamp}, {'spoken' if source == 'voice' else 'typed'}] "
+            # The time goes in as background context, not in the message text: when it was
+            # in the text the model read it back out loud.
+            now = time.strftime("%A %Y-%m-%d %H:%M:%S")
             self.busy = True
             self.status = "thinking"
             self._turn_done.clear()
             t = time.time()
             try:
-                self._request("turn/start", {"threadId": self.thread_id,
-                                             "input": [{"type": "text", "text": prefix + text}]})
+                self._request("turn/start", {
+                    "threadId": self.thread_id,
+                    "input": [{"type": "text", "text": text}],
+                    "additionalContext": {"robot-prime-clock": {
+                        "kind": "application", "value": f"Local time now: {now}."}}})
                 self._turn_done.wait(300)
             except Exception as e:
                 self.on_event("error", str(e))
