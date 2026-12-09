@@ -23,6 +23,7 @@ class Pico:
         self.lock = threading.Lock()
         self.frames = 0
         self.status = "starting"
+        self.on_connect = None  # called (no args) each time the Pico is opened
 
     def send(self, line):
         with self.lock:
@@ -69,6 +70,8 @@ class Pico:
             with self.lock:
                 self.fd = fd
             self.log(f"Pico connected on {ports[0]}")
+            if self.on_connect:
+                self.on_connect()
             buf, last_row, last_ask = b"", 0.0, 0.0
             try:
                 while not stop.is_set():

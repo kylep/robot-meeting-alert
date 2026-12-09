@@ -55,6 +55,8 @@ uint8_t g_buf[kBufSize];
 volatile uint32_t g_rd = 0, g_wr = 0;  // ring buffer: the IRQ reads, the main loop writes
 volatile uint32_t g_inc = 0, g_amp = 0;  // tone: phase step per sample, half-swing (0-127)
 volatile uint32_t g_underruns = 0;
+uint32_t g_tone_vol = 100;  // "!tvol N": loudness of all tones, 0-100 % (robot-prime's mixer)
+uint16_t g_last_hz = 0, g_last_volume = 0;
 uint32_t g_phase = 0, g_idle = 0;  // g_idle ramps 0 -> 128 after boot so it doesn't pop
 volatile bool g_had_speech = false;
 uint g_slice, g_chan;
@@ -102,10 +104,16 @@ void init() {
 
 // volume: the old buzzer duty in permille (500 = loudest) -> half-swing up to 127 (full)
 void tone(uint16_t hz, uint16_t volume) {
-  uint32_t a = volume >= 500 ? 127 : volume * 127u / 500u;
+  g_last_hz = hz, g_last_volume = volume;
+  uint32_t a = (volume >= 500 ? 127 : volume * 127u / 500u) * g_tone_vol / 100u;
   if (hz == 0 || a == 0) { g_inc = 0; return; }
   g_amp = a;
   g_inc = uint32_t((uint64_t(hz) << 32) / kRate);
+}
+
+void set_tone_volume(int pct) {
+  g_tone_vol = uint32_t(pct < 0 ? 0 : (pct > 100 ? 100 : pct));
+  tone(g_last_hz, g_last_volume);
 }
 
 uint32_t space() { return (g_rd - g_wr - 1) & (kBufSize - 1); }
@@ -427,6 +435,7 @@ int main() {
           int nb;
           if (sscanf(dbg, "pcm %d", &nb) == 1) pcm_left = nb > 0 && nb <= 8192 ? nb : 0, pcm_at = now_ms();
           else if (strcmp(dbg, "hush") == 0) amp::stop();
+          else if (sscanf(dbg, "tvol %d", &nb) == 1) amp::set_tone_volume(nb), printf("tvol %d\n", nb);
           else if (strcmp(dbg, "amp") == 0) printf("amp space %lu underruns %lu\n", (unsigned long)amp::space(), (unsigned long)amp::g_underruns);
           else buddy::command(dbg);
           dbg_n = -1;

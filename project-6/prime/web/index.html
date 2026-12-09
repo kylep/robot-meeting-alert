@@ -45,7 +45,15 @@
   button { background: var(--line); color: var(--text); border: 0; border-radius: 8px; padding: 0 14px; font: inherit; cursor: pointer; }
   button.talk { background: #2b3b55; }
   button.talk.on { background: var(--warn); }
-  #bottom { grid-column: 1 / 3; grid-row: 3; display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 10px; }
+  #bottom { grid-column: 1 / 3; grid-row: 3; display: grid; grid-template-columns: minmax(240px, 1fr) minmax(280px, 1fr) 1.6fr; gap: 10px; }
+  .mix { display: grid; grid-template-columns: auto 1fr 3.2em auto; gap: 4px 8px; align-items: center; font-size: 13px; }
+  .mix b { color: var(--dim); font-weight: 400; }
+  .mix input[type=range] { width: 100%; accent-color: var(--accent); }
+  .mix output { color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+  .mix button.mini { margin: 0; padding: 2px 8px; }
+  .seg { display: flex; gap: 4px; grid-column: 2 / 5; }
+  .seg button { padding: 3px 10px; font-size: 12px; }
+  .seg button.on { background: var(--accent); color: #0f1218; }
   .stats { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; font-size: 13px; }
   .stats b { color: var(--dim); font-weight: 400; }
   .meter { height: 8px; background: var(--bg); border-radius: 4px; overflow: hidden; margin-top: 4px; }
@@ -89,6 +97,15 @@
         <b>Mic</b><span><span id="micst">off</span><div class="meter"><i id="lvl"></i></div></span>
         <b>Voice</b><span id="voicest">—</span>
         <b>History</b><span id="disk">—</span>
+      </div>
+    </section>
+    <section class="panel">
+      <h2>Sound</h2>
+      <div class="mix">
+        <b>Voice</b><input type="range" id="mx-voice" min="0" max="100" step="5"><output id="ov-voice"></output><button type="button" class="mini" id="tv" title="Say a test sentence">▶</button>
+        <b>Boost</b><input type="range" id="mx-boost" min="1" max="8" step="0.5" title="Squeezes quiet syllables up toward full volume (buddy speaker only)"><output id="ov-boost"></output><span></span>
+        <b>Beeps</b><input type="range" id="mx-sounds" min="0" max="100" step="5" title="Meeting alerts, game sounds, button beeps"><output id="ov-sounds"></output><button type="button" class="mini" id="ta" title="Play the meeting alert">▶</button>
+        <b>Speaker</b><span class="seg"><button type="button" id="sp-buddy">Buddy</button><button type="button" id="sp-laptop">Laptop</button></span>
       </div>
     </section>
     <section class="panel">
@@ -163,6 +180,7 @@ es.onmessage = e => {
   $("talk").classList.toggle("on", s.mic.on);
   $("voicest").textContent = (s.voice.speaking ? "speaking" : "quiet") + (s.voice.latency != null ? ` · last sentence made in ${s.voice.latency} s` : "");
   $("disk").textContent = s.disk ? `${gb(s.disk)} of ${gb(s.cap)}` : `cap ${gb(s.cap)}`;
+  showMixer(s.mixer);
   for (const [, role, text] of s.chat) addMsg(role, text);
   if (s.brain.draft) {
     if (!draftEl) { draftEl = document.createElement("div"); draftEl.className = "m buddy draft"; msgs.appendChild(draftEl); }
@@ -180,6 +198,33 @@ $("f").onsubmit = e => {
   $("t").value = "";
 };
 const talk = down => post("/talk", { down });
+// Sound panel: sliders send while dragging (throttled); the server's values win otherwise.
+const fmt = { voice: v => v + "%", boost: v => "×" + v, sounds: v => v + "%" };
+let dragging = null, sendTimer = null;
+function showMixer(m) {
+  if (!m) return;
+  for (const k of ["voice", "boost", "sounds"]) {
+    if (dragging !== k) $("mx-" + k).value = m[k];
+    $("ov-" + k).textContent = fmt[k](+$("mx-" + k).value);
+  }
+  $("sp-buddy").classList.toggle("on", m.speaker === "buddy");
+  $("sp-laptop").classList.toggle("on", m.speaker === "laptop");
+  $("mx-boost").disabled = m.speaker !== "buddy";
+}
+for (const k of ["voice", "boost", "sounds"]) {
+  const el = $("mx-" + k);
+  el.addEventListener("pointerdown", () => { dragging = k; });
+  el.addEventListener("input", () => {
+    $("ov-" + k).textContent = fmt[k](+el.value);
+    clearTimeout(sendTimer);
+    sendTimer = setTimeout(() => post("/mixer", { [k]: +el.value }), 120);
+  });
+  el.addEventListener("change", () => { post("/mixer", { [k]: +el.value }); dragging = null; });
+}
+$("sp-buddy").onclick = () => post("/mixer", { speaker: "buddy" });
+$("sp-laptop").onclick = () => post("/mixer", { speaker: "laptop" });
+$("tv").onclick = () => post("/test", { what: "voice" });
+$("ta").onclick = () => post("/test", { what: "alert" });
 $("camsw").onclick = () => post("/camera", { on: !camOn });
 $("talk").addEventListener("pointerdown", () => talk(true));
 $("talk").addEventListener("pointerup", () => talk(false));

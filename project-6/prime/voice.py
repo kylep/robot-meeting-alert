@@ -108,6 +108,8 @@ class Mouth:
         self.model_name, self.voice, self.speed = model, voice, speed
         self.send_mouth, self.log, self.pico_write = send_mouth, log, pico_write
         self.boost = float(boost)  # buddy speaker only: 1 = as recorded, 3 = much louder
+        self.volume = 1.0  # 0-1, both speakers (the window's mixer)
+        self.use_pico = pico_write is not None  # the mixer's speaker choice
         self.model = None
         self.q = queue.Queue()
         self.pending = ""
@@ -160,7 +162,7 @@ class Mouth:
                 continue
             audio = np.concatenate(parts)
             self.last_latency = time.time() - t_gen  # time to make it, not queue wait
-            if not (self.pico_write and self._play_pico(audio, gen)):
+            if not (self.pico_write and self.use_pico and self._play_pico(audio, gen)):
                 self._play(audio, gen)
 
     def _play_pico(self, audio, gen):
@@ -172,7 +174,7 @@ class Mouth:
         x = audio / peak
         if self.boost > 1:
             x = np.tanh(self.boost * x) / np.tanh(self.boost)
-        pcm = np.clip(np.round(128 + x * 127), 0, 255).astype(np.uint8)
+        pcm = np.clip(np.round(128 + x * 127 * self.volume), 0, 255).astype(np.uint8)
         blocks = [pcm[i:i + block] for i in range(0, len(pcm), block)]
         env = [float(np.sqrt(np.mean(audio[i:i + block] ** 2))) for i in range(0, len(audio), block)]
         top = max(env) or 1.0
@@ -203,6 +205,7 @@ class Mouth:
         return True
 
     def _play(self, audio, gen):
+        audio = audio * self.volume
         hop = TTS_RATE // MOUTH_HZ
         n = len(audio) // hop
         env = [float(np.sqrt(np.mean(audio[i * hop:(i + 1) * hop] ** 2))) for i in range(n)]

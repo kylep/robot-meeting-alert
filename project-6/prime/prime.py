@@ -115,6 +115,11 @@ class App:
         os.makedirs(b["workdir"], exist_ok=True)
         self.state_path = os.path.join(b["workdir"], "state.json")
         self.camera.enabled = self.load_state().get("camera_on", True)
+        self.mixer = {"voice": 100, "boost": float(v.get("speaker_boost", 1.0)), "sounds": 100,
+                      "speaker": "buddy" if v.get("output") == "pico" else "laptop"}
+        self.mixer.update({k: x for k, x in self.load_state().get("mixer", {}).items() if k in self.mixer})
+        self.apply_mixer()
+        self.pico.on_connect = lambda: self.pico.send(f"!tvol {int(self.mixer['sounds'])}")
         self.brain = Brain(b, self.tools(), self.on_delta, self.on_reply, self.on_event, self.log)
 
     # ------------------------------------------------------------------ switches
@@ -125,6 +130,34 @@ class App:
         except (OSError, ValueError):
             return {}
 
+    def save_state(self, key, value):
+        state = self.load_state()
+        state[key] = value
+        with open(self.state_path, "w") as f:
+            json.dump(state, f)
+
+    def apply_mixer(self):
+        m = self.mixer
+        self.mouth.volume = m["voice"] / 100
+        self.mouth.boost = m["boost"]
+        self.mouth.use_pico = m["speaker"] == "buddy" and self.mouth.pico_write is not None
+        self.pico.send(f"!tvol {int(m['sounds'])}")
+
+    def set_mixer(self, changes):
+        """The window's sound panel: voice 0-100 %, boost 1-8, sounds 0-100 %, speaker buddy|laptop."""
+        limits = {"voice": (0, 100), "boost": (1, 8), "sounds": (0, 100)}
+        for k, x in changes.items():
+            if k in limits:
+                try:
+                    lo, hi = limits[k]
+                    self.mixer[k] = min(hi, max(lo, float(x)))
+                except (TypeError, ValueError):
+                    pass
+            elif k == "speaker" and x in ("buddy", "laptop"):
+                self.mixer[k] = x
+        self.apply_mixer()
+        self.save_state("mixer", self.mixer)
+
     def set_camera(self, on):
         """The window's camera switch. Off: the stream isn't read, nothing is recorded or
         checked for faces, and Codex is told the camera is off. Remembered across restarts."""
@@ -132,10 +165,7 @@ class App:
         if not on:
             self.last_frame = (0.0, None)
             self.faces.current = (0.0, [])
-        state = self.load_state()
-        state["camera_on"] = on
-        with open(self.state_path, "w") as f:
-            json.dump(state, f)
+        self.save_state("camera_on", on)
         self.log("camera switched " + ("on" if on else "off"))
 
     # ------------------------------------------------------------------ events
@@ -418,7 +448,7 @@ class App:
                       "latency": round(self.mouth.last_latency, 2) if self.mouth.last_latency else None},
             "brain": {"status": self.brain.status, "busy": self.brain.busy, "draft": strip_tag(self.draft)},
             "disk": self.disk, "cap": self.history.cap,
-            "logs": logs, "chat": chat,
+            "logs": logs, "chat": chat, "mixer": self.mixer,
         }
 
     def start(self):
@@ -524,6 +554,16 @@ def make_handler(app, port):
                 self._send(204, b"", "text/plain")
             elif self.path == "/camera":
                 app.set_camera(bool(body.get("on")))
+                self._send(204, b"", "text/plain")
+            elif self.path == "/mixer":
+                app.set_mixer(body)
+                self._send(204, b"", "text/plain")
+            elif self.path == "/test":
+                if body.get("what") == "voice":
+                    app.mouth.hush()
+                    app.mouth.say("Hi! This is how loud I talk.")
+                elif body.get("what") == "alert":
+                    app.pico.send("PLAY")  # the meeting alert sound
                 self._send(204, b"", "text/plain")
             elif self.path == "/hush":
                 app.mouth.hush()
