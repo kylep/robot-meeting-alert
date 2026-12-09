@@ -103,10 +103,11 @@ class Mouth:
     """Speaks text as it streams in: whole sentences go to Kokoro as soon as they're complete,
     and play one after another. send_mouth(level 0-100) moves the face."""
 
-    def __init__(self, model, voice, speed, send_mouth, log, pico_write=None):
+    def __init__(self, model, voice, speed, send_mouth, log, pico_write=None, boost=1.0):
         """pico_write(bytes) -> bool: play on the buddy's speaker instead of the laptop's."""
         self.model_name, self.voice, self.speed = model, voice, speed
         self.send_mouth, self.log, self.pico_write = send_mouth, log, pico_write
+        self.boost = float(boost)  # buddy speaker only: 1 = as recorded, 3 = much louder
         self.model = None
         self.q = queue.Queue()
         self.pending = ""
@@ -167,7 +168,11 @@ class Mouth:
         a few blocks ahead of playback, moving the mouth in step. False if the Pico isn't there."""
         block, lead = TTS_RATE // MOUTH_HZ, 6
         peak = float(np.max(np.abs(audio))) or 1.0
-        pcm = np.clip(np.round(128 + audio * (120 / peak)), 0, 255).astype(np.uint8)
+        # Louder: boost and round off the peaks (tanh), so quiet syllables get nearer full swing.
+        x = audio / peak
+        if self.boost > 1:
+            x = np.tanh(self.boost * x) / np.tanh(self.boost)
+        pcm = np.clip(np.round(128 + x * 127), 0, 255).astype(np.uint8)
         blocks = [pcm[i:i + block] for i in range(0, len(pcm), block)]
         env = [float(np.sqrt(np.mean(audio[i:i + block] ** 2))) for i in range(0, len(audio), block)]
         top = max(env) or 1.0
