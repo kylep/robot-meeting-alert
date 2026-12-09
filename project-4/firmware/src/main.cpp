@@ -100,9 +100,9 @@ void init() {
   pwm_set_enabled(kTimerSlice, true);
 }
 
-// volume: the old buzzer duty in permille (500 = loudest) -> half-swing up to 64
+// volume: the old buzzer duty in permille (500 = loudest) -> half-swing up to 127 (full)
 void tone(uint16_t hz, uint16_t volume) {
-  uint32_t a = volume >= 500 ? 64 : volume * 64u / 500u;
+  uint32_t a = volume >= 500 ? 127 : volume * 127u / 500u;
   if (hz == 0 || a == 0) { g_inc = 0; return; }
   g_amp = a;
   g_inc = uint32_t((uint64_t(hz) << 32) / kRate);
