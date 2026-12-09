@@ -32,6 +32,7 @@ target_include_directories(rma4_firmware PRIVATE ${ROOT}/shared ${ROOT}/../proje
 target_compile_options(rma4_firmware PRIVATE -Wall -Wextra)
 target_compile_definitions(rma4_firmware PRIVATE
   PICO_STDIO_USB_STDOUT_TIMEOUT_US=20000
+  CFG_TUD_CDC_RX_BUFSIZE=16384  # room for ~0.7 s of streamed speech while the loop draws the screen
   RMA_FW_VERSION="0.5.0"
   CYW43_HOST_NAME="rma"
 )

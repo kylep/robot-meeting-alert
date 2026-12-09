@@ -108,7 +108,8 @@ class App:
         v = cfg["voice"]
         self.ears = Ears(v["stt_model"], v.get("mic", ":default"), self.log)
         self.mouth = Mouth(v["tts_model"], v["voice"], v["speed"],
-                           lambda n: self.pico.send(f"!mouth {n}"), self.log)
+                           lambda n: self.pico.send(f"!mouth {n}"), self.log,
+                           pico_write=self.pico.write if v.get("output") == "pico" else None)
         b = dict(cfg["brain"], workdir=os.path.join(HERE, "workspace"))
         os.makedirs(b["workdir"], exist_ok=True)
         self.state_path = os.path.join(b["workdir"], "state.json")

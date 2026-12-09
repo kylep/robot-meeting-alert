@@ -32,6 +32,26 @@ class Pico:
                 except OSError:
                     pass
 
+    def write(self, data, timeout=1.0):
+        """Send raw bytes in one piece (other writers wait). False if the Pico isn't there."""
+        with self.lock:
+            if self.fd is None:
+                return False
+            view, end = memoryview(data), time.time() + timeout
+            while view:
+                try:
+                    n = os.write(self.fd, view)
+                except BlockingIOError:
+                    n = 0
+                except OSError:
+                    return False
+                view = view[n:]
+                if view:
+                    if time.time() > end:
+                        return False
+                    select.select([], [self.fd], [], 0.05)
+            return True
+
     def run(self, stop):
         while not stop.is_set():
             ports = [self.port] if self.port else sorted(glob.glob("/dev/cu.usbmodem*"))

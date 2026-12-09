@@ -7,6 +7,7 @@
 
 #include "hardware/clocks.h"
 #include "hardware/flash.h"
+#include "hardware/irq.h"
 #include "hardware/pwm.h"
 #include "hardware/watchdog.h"
 #include "lwip/apps/mdns.h"
@@ -38,37 +39,89 @@ uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
 // ---------------------------------------------------------------- outputs
 
-void pwm_pin_init(unsigned pin) {
-  uint slice = pwm_gpio_to_slice_num(pin);
-  pwm_config cfg = pwm_get_default_config();
-  pwm_init(slice, &cfg, false);
-  pwm_set_chan_level(slice, pwm_gpio_to_channel(pin), 0);
-  pwm_set_enabled(slice, true);
-  gpio_set_function(pin, GPIO_FUNC_PWM);
+// All sound now comes out of the speaker amp on GP28; the buzzer pin is held low.
+//
+// GP28 runs PWM at ~586 kHz (wrap 255), far above hearing: the amp and the
+// speaker only follow its average, so the 0-255 level is the sound wave. A
+// second, pin-less PWM slice wraps 24,000 times a second and its interrupt
+// sets the next level: a speech sample from the laptop if there is one
+// ("!pcm N" + N raw bytes, unsigned 8-bit, 24 kHz), else a square-wave tone
+// (alerts, game sounds, "!tone"), else silence at mid-level (128).
+namespace amp {
+constexpr uint kTimerSlice = NUM_PWM_SLICES - 1;  // slice 11: no pin on the Pico 2 W
+constexpr uint32_t kRate = 24000;
+constexpr uint32_t kBufSize = 32768;  // 1.4 s of speech
+uint8_t g_buf[kBufSize];
+volatile uint32_t g_rd = 0, g_wr = 0;  // ring buffer: the IRQ reads, the main loop writes
+volatile uint32_t g_inc = 0, g_amp = 0;  // tone: phase step per sample, half-swing (0-127)
+volatile uint32_t g_underruns = 0;
+uint32_t g_phase = 0, g_idle = 0;  // g_idle ramps 0 -> 128 after boot so it doesn't pop
+volatile bool g_had_speech = false;
+uint g_slice, g_chan;
+
+void __not_in_flash_func(on_sample)() {
+  pwm_clear_irq(kTimerSlice);
+  uint32_t level;
+  uint32_t rd = g_rd;
+  if (rd != g_wr) {
+    level = g_buf[rd];
+    g_rd = (rd + 1) & (kBufSize - 1);
+    g_had_speech = true;
+  } else {
+    if (g_had_speech) { g_had_speech = false; g_underruns = g_underruns + 1; }
+    if (g_idle < 128 * 16) ++g_idle;
+    uint32_t mid = g_idle / 16;
+    if (g_inc) {
+      g_phase += g_inc;
+      level = (g_phase & 0x80000000u) ? mid + g_amp : mid - g_amp;
+    } else {
+      level = mid;
+    }
+  }
+  pwm_set_chan_level(g_slice, g_chan, uint16_t(level));
 }
 
-void buzzer_init() {
-  pwm_pin_init(pins::kBuzzer);
-  pwm_pin_init(pins::kAmp);  // GP28's slice (6) is otherwise unused: GP12/13 are plain GPIO
+void init() {
+  g_slice = pwm_gpio_to_slice_num(pins::kAmp);
+  g_chan = pwm_gpio_to_channel(pins::kAmp);
+  pwm_config c = pwm_get_default_config();
+  pwm_config_set_wrap(&c, 255);
+  pwm_init(g_slice, &c, true);
+  pwm_set_chan_level(g_slice, g_chan, 0);
+  gpio_set_function(pins::kAmp, GPIO_FUNC_PWM);
+
+  pwm_config tc = pwm_get_default_config();
+  pwm_config_set_wrap(&tc, clock_get_hz(clk_sys) / kRate - 1);
+  pwm_init(kTimerSlice, &tc, false);
+  pwm_clear_irq(kTimerSlice);
+  pwm_set_irq_enabled(kTimerSlice, true);
+  irq_set_exclusive_handler(PWM_DEFAULT_IRQ_NUM(), on_sample);
+  irq_set_enabled(PWM_DEFAULT_IRQ_NUM(), true);
+  pwm_set_enabled(kTimerSlice, true);
 }
 
-// Integer clock divider (fractional dividers make notes wobble), wrap sized
-// so one PWM period is one cycle of the note.
-void tone_set(unsigned pin, const rma3::Tone& t) {
-  uint slice = pwm_gpio_to_slice_num(pin);
-  uint chan = pwm_gpio_to_channel(pin);
-  pwm_set_chan_level(slice, chan, 0);  // silence first; change pitch while quiet
-  if (t.hz == 0 || t.duty_permille == 0) return;
-  uint32_t sys = clock_get_hz(clk_sys);
-  uint32_t div = (sys + 65536u * t.hz - 1) / (65536u * t.hz);
-  if (div < 1) div = 1;
-  if (div > 255) div = 255;
-  uint32_t wrap = (sys + div * t.hz / 2) / (div * t.hz) - 1;
-  if (wrap > 65535) wrap = 65535;
-  pwm_set_clkdiv_int_frac(slice, div, 0);
-  pwm_set_wrap(slice, wrap);
-  uint32_t duty = t.duty_permille > 500 ? 500 : t.duty_permille;  // never above 50 %
-  pwm_set_chan_level(slice, chan, static_cast<uint16_t>((wrap + 1) * duty / 1000));
+// volume: the old buzzer duty in permille (500 = loudest) -> half-swing up to 64
+void tone(uint16_t hz, uint16_t volume) {
+  uint32_t a = volume >= 500 ? 64 : volume * 64u / 500u;
+  if (hz == 0 || a == 0) { g_inc = 0; return; }
+  g_amp = a;
+  g_inc = uint32_t((uint64_t(hz) << 32) / kRate);
+}
+
+uint32_t space() { return (g_rd - g_wr - 1) & (kBufSize - 1); }
+void push(uint8_t b) {
+  if (space() == 0) return;  // laptop ran too far ahead: drop
+  g_buf[g_wr] = b;
+  g_wr = (g_wr + 1) & (kBufSize - 1);
+}
+void stop() { g_wr = g_rd; }  // drop queued speech (main loop only)
+}  // namespace amp
+
+void buzzer_init() {  // the buzzer is retired: keep its pin low
+  gpio_init(pins::kBuzzer);
+  gpio_put(pins::kBuzzer, false);
+  gpio_set_dir(pins::kBuzzer, GPIO_OUT);
+  amp::init();
 }
 
 void apply_outputs() {
@@ -78,15 +131,10 @@ void apply_outputs() {
     if (hz) t = rma3::Tone{hz, 250};
     else if (now_ms() < g_chirp_until) t = rma3::Tone{2200, 150};
   }
+  if (uint16_t hz = buddy::amp_hz(now_ms())) t = rma3::Tone{hz, 500};  // "!tone" test note
   if (t.hz != g_tone.hz || t.duty_permille != g_tone.duty_permille) {
     g_tone = t;
-    tone_set(pins::kBuzzer, t);
-  }
-  static uint16_t amp_now = 0;
-  uint16_t amp = buddy::amp_hz(now_ms());
-  if (amp != amp_now) {
-    amp_now = amp;
-    tone_set(pins::kAmp, rma3::Tone{amp, 500});
+    amp::tone(t.hz, t.duty_permille);
   }
 }
 
@@ -295,7 +343,6 @@ void handle_flash_actions() {
 
   FlashJob job{};
   rma3::encode_record(next, job.page);
-  tone_set(pins::kBuzzer, rma3::Tone{});  // the coil must not sit on a held pin
   watchdog_enable(2000, true);   // a sector erase can take up to ~400 ms
   int rc = flash_safe_execute(flash_job, &job, 100);
   watchdog_enable(500, true);
@@ -321,12 +368,7 @@ void service() {
 }  // namespace
 
 int main() {
-  // Buzzer pin low before anything else so the coil never sees DC.
-  gpio_init(pins::kBuzzer);
-  gpio_put(pins::kBuzzer, false);
-  gpio_set_dir(pins::kBuzzer, GPIO_OUT);
-
-  buzzer_init();
+  buzzer_init();  // buzzer pin low before anything else so the coil never sees DC
   stdio_init_all();
   g_record = rma3::decode_record(flash_record());
   g_dev.set_key(g_record.has_key ? g_record.key : nullptr);
@@ -358,9 +400,18 @@ int main() {
       uint8_t g = g_dev.led_level(1) >> 8, b = g_dev.led_level(2) >> 8;
       if (buddy::tick(now_ms(), r > 255 ? 255 : uint8_t(r), g, b)) g_chirp_until = now_ms() + 35;
     }
-    for (int n = 0; n < 128; ++n) {  // bounded USB drain per iteration
+    static int pcm_left = 0;  // raw speech bytes still to come after "!pcm N"
+    static uint32_t pcm_at = 0;
+    if (pcm_left > 0 && now_ms() - pcm_at > 500) pcm_left = 0;  // a lost block: resync on text
+    for (int n = 0; n < 16384; ++n) {  // bounded USB drain per iteration (speech arrives ~24 KB/s)
       int c = getchar_timeout_us(0);
       if (c == PICO_ERROR_TIMEOUT) break;
+      if (pcm_left > 0) {
+        amp::push(uint8_t(c));
+        --pcm_left;
+        pcm_at = now_ms();
+        continue;
+      }
       // "!..." lines are desk-buddy debug commands; everything else is protocol v3.
       static char dbg[48];
       static int dbg_n = -1;  // -1 = not in a "!" line
@@ -373,7 +424,11 @@ int main() {
       if (dbg_n >= 0) {
         if (c == '\r' || c == '\n') {
           dbg[dbg_n] = 0;
-          buddy::command(dbg);
+          int nb;
+          if (sscanf(dbg, "pcm %d", &nb) == 1) pcm_left = nb > 0 && nb <= 8192 ? nb : 0, pcm_at = now_ms();
+          else if (strcmp(dbg, "hush") == 0) amp::stop();
+          else if (strcmp(dbg, "amp") == 0) printf("amp space %lu underruns %lu\n", (unsigned long)amp::space(), (unsigned long)amp::g_underruns);
+          else buddy::command(dbg);
           dbg_n = -1;
           line_start = true;
         } else if (dbg_n < int(sizeof dbg) - 1) {

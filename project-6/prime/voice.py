@@ -103,9 +103,10 @@ class Mouth:
     """Speaks text as it streams in: whole sentences go to Kokoro as soon as they're complete,
     and play one after another. send_mouth(level 0-100) moves the face."""
 
-    def __init__(self, model, voice, speed, send_mouth, log):
+    def __init__(self, model, voice, speed, send_mouth, log, pico_write=None):
+        """pico_write(bytes) -> bool: play on the buddy's speaker instead of the laptop's."""
         self.model_name, self.voice, self.speed = model, voice, speed
-        self.send_mouth, self.log = send_mouth, log
+        self.send_mouth, self.log, self.pico_write = send_mouth, log, pico_write
         self.model = None
         self.q = queue.Queue()
         self.pending = ""
@@ -158,7 +159,43 @@ class Mouth:
                 continue
             audio = np.concatenate(parts)
             self.last_latency = time.time() - t_gen  # time to make it, not queue wait
-            self._play(audio, gen)
+            if not (self.pico_write and self._play_pico(audio, gen)):
+                self._play(audio, gen)
+
+    def _play_pico(self, audio, gen):
+        """Stream to the Pico as unsigned 8-bit 24 kHz ("!pcm N" + N bytes per 50 ms block),
+        a few blocks ahead of playback, moving the mouth in step. False if the Pico isn't there."""
+        block, lead = TTS_RATE // MOUTH_HZ, 6
+        peak = float(np.max(np.abs(audio))) or 1.0
+        pcm = np.clip(np.round(128 + audio * (120 / peak)), 0, 255).astype(np.uint8)
+        blocks = [pcm[i:i + block] for i in range(0, len(pcm), block)]
+        env = [float(np.sqrt(np.mean(audio[i:i + block] ** 2))) for i in range(0, len(audio), block)]
+        top = max(env) or 1.0
+
+        def send(i):
+            return self.pico_write(f"!pcm {len(blocks[i])}\n".encode() + blocks[i].tobytes())
+
+        if not send(0):
+            return False
+        self.speaking = True
+        try:
+            for i in range(1, min(lead, len(blocks))):
+                send(i)
+            t0 = time.time()
+            for k in range(len(blocks)):
+                if gen != self._gen:
+                    self.pico_write(b"!hush\n")
+                    break
+                self.send_mouth(int(min(100, max(0, (env[k] / top - 0.08) * 130))))
+                if k + lead < len(blocks):
+                    send(k + lead)
+                wait = t0 + (k + 1) / MOUTH_HZ - time.time()
+                if wait > 0:
+                    time.sleep(wait)
+        finally:
+            self.send_mouth(0)
+            self.speaking = False
+        return True
 
     def _play(self, audio, gen):
         hop = TTS_RATE // MOUTH_HZ
