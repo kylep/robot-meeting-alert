@@ -166,6 +166,17 @@ void test_sequencer() {
   q.start(rma3::kBeep, 200);                      // restart
   q.tick(450);
   CHECK(q.playing() && q.hz() == 2000);
+  q.start(rma3::kBeep, 1000, 200);                // with a low lead-in
+  CHECK(q.hz() == 1000);
+  q.tick(1000 + 180);
+  CHECK(q.hz() == 0);                             // gap before the beep
+  q.tick(1000 + 210);
+  CHECK(q.hz() == 2000);
+  q.tick(1000 + 500);
+  CHECK(!q.playing());
+  q.start(rma3::kBeep, 0);
+  q.start(rma3::kBeep, 200);
+  q.tick(450);
   q.start(rma3::kOff, 460);
   CHECK(!q.playing());
   // Wraparound.

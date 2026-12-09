@@ -350,6 +350,16 @@ void test_warning_beep() {
   CHECK(d.tone().hz == 2000);                     // the Beep sound
   CHECK(run(d, 180 * kS + 100, 299 * kS) == 0);   // once
   CHECK(run(d, 299 * kS, 301 * kS) == 1);         // melody
+  // The start: 0.2 s an octave below the melody's first note, then the melody.
+  Device lead;
+  CHECK(ok(send(lead, "SOUND 4\n")));
+  push(lead, 0, 43, 10, 60);
+  CHECK(run(lead, 0, 10 * kS + 50) == 1);
+  CHECK(lead.tone().hz == 1000);                  // low lead-in
+  lead.tick(10 * kS + 250, true);
+  CHECK(lead.tone().hz == 2000);                  // then the Beep
+  lead.tick(10 * kS + 600, true);
+  CHECK(!lead.playing());
   // Off by default.
   Device off;
   push(off, 0, 1, 300, 60);

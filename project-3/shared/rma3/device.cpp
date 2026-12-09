@@ -11,6 +11,9 @@
 namespace rma3 {
 namespace {
 
+// A meeting starts with a short note an octave below the alert sound, then the sound.
+constexpr uint16_t kStartLeadMs = 200;
+
 void copy_reply(char* out, const char* s) {
   std::strncpy(out, s, Device::kMaxReply - 1);
   out[Device::kMaxReply - 1] = '\0';
@@ -352,7 +355,7 @@ void Device::tick(uint32_t now_ms, bool host_connected) {
   bool warn = s_.cfg.warn_min > 0 && sched_.warn(now_ms, s_.cfg.warn_min * 60000u);
   if (s_.mode == kModeCalendar) {
     if (start && s_.cfg.start_sound) {
-      seq_.start(s_.sound, now_ms);  // Off: start() stops, so alerts stay silent
+      seq_.start(s_.sound, now_ms, kStartLeadMs);  // Off: start() stops, so alerts stay silent
       alert_sound_ = seq_.playing();
     } else if (warn && !alert_sound_) {  // never cut into another meeting's melody
       seq_.start(kBeep, now_ms);
