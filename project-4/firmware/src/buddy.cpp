@@ -1379,6 +1379,11 @@ void init() {
   touch_scan();
 }
 
+// "!tone hz ms": a plain square-wave note on the speaker amp (GP28), for testing it.
+uint16_t g_amp_hz = 0;
+uint32_t g_amp_until = 0;
+uint16_t amp_hz(uint32_t t) { return int32_t(t - g_amp_until) < 0 ? g_amp_hz : 0; }
+
 uint16_t sound_hz(uint32_t t) {
   if (!playing()) return 0;
   if (g_note_end == 0) g_note_end = t + g_notes[0].ms;
@@ -1570,6 +1575,12 @@ void command(const char* s) {
   else if (sscanf(s, "beeps %d", &a) == 1) {  // "!beeps N": N short beeps, for scripts on the laptop
     if (a == 1) play({{2500, 150}});
     else if (a >= 2) play({{2500, 150}, {0, 120}, {2500, 150}});
+    return;
+  }
+  else if (sscanf(s, "tone %d %d", &a, &b) == 2) {  // "!tone 440 1000": 440 Hz for 1 s on the amp
+    g_amp_hz = uint16_t(a < 20 ? 0 : (a > 20000 ? 20000 : a));
+    g_amp_until = now_ms() + uint32_t(b < 0 ? 0 : (b > 10000 ? 10000 : b));
+    printf("tone %d Hz\n", g_amp_hz);
     return;
   }
   else if (sscanf(s, "rlog %d", &a) == 1) { g_rlog = a != 0; printf("rlog %d\n", g_rlog); return; }

@@ -38,20 +38,25 @@ uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
 // ---------------------------------------------------------------- outputs
 
-void buzzer_init() {
-  uint slice = pwm_gpio_to_slice_num(pins::kBuzzer);
+void pwm_pin_init(unsigned pin) {
+  uint slice = pwm_gpio_to_slice_num(pin);
   pwm_config cfg = pwm_get_default_config();
   pwm_init(slice, &cfg, false);
-  pwm_set_chan_level(slice, pwm_gpio_to_channel(pins::kBuzzer), 0);
+  pwm_set_chan_level(slice, pwm_gpio_to_channel(pin), 0);
   pwm_set_enabled(slice, true);
-  gpio_set_function(pins::kBuzzer, GPIO_FUNC_PWM);
+  gpio_set_function(pin, GPIO_FUNC_PWM);
+}
+
+void buzzer_init() {
+  pwm_pin_init(pins::kBuzzer);
+  pwm_pin_init(pins::kAmp);  // GP28's slice (6) is otherwise unused: GP12/13 are plain GPIO
 }
 
 // Integer clock divider (fractional dividers make notes wobble), wrap sized
 // so one PWM period is one cycle of the note.
-void buzzer_set(const rma3::Tone& t) {
-  uint slice = pwm_gpio_to_slice_num(pins::kBuzzer);
-  uint chan = pwm_gpio_to_channel(pins::kBuzzer);
+void tone_set(unsigned pin, const rma3::Tone& t) {
+  uint slice = pwm_gpio_to_slice_num(pin);
+  uint chan = pwm_gpio_to_channel(pin);
   pwm_set_chan_level(slice, chan, 0);  // silence first; change pitch while quiet
   if (t.hz == 0 || t.duty_permille == 0) return;
   uint32_t sys = clock_get_hz(clk_sys);
@@ -75,7 +80,13 @@ void apply_outputs() {
   }
   if (t.hz != g_tone.hz || t.duty_permille != g_tone.duty_permille) {
     g_tone = t;
-    buzzer_set(t);
+    tone_set(pins::kBuzzer, t);
+  }
+  static uint16_t amp_now = 0;
+  uint16_t amp = buddy::amp_hz(now_ms());
+  if (amp != amp_now) {
+    amp_now = amp;
+    tone_set(pins::kAmp, rma3::Tone{amp, 500});
   }
 }
 
@@ -284,7 +295,7 @@ void handle_flash_actions() {
 
   FlashJob job{};
   rma3::encode_record(next, job.page);
-  buzzer_set(rma3::Tone{});      // the coil must not sit on a held pin
+  tone_set(pins::kBuzzer, rma3::Tone{});  // the coil must not sit on a held pin
   watchdog_enable(2000, true);   // a sector erase can take up to ~400 ms
   int rc = flash_safe_execute(flash_job, &job, 100);
   watchdog_enable(500, true);

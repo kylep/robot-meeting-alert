@@ -11,6 +11,7 @@ constexpr unsigned kRadarRx = 1;  // pin 2, radar TX -> Pico RX
 // GP2-GP5 are kept for the car's motors.
 constexpr unsigned kButton = 11;  // pin 15, push-to-talk: to ground when pressed
 constexpr unsigned kBuzzer = 8;   // pin 11 (keep GP9 unused: same PWM slice)
+constexpr unsigned kAmp = 28;     // pin 34, PWM sound -> 10k/1k divider -> PAM8403 L in
 // Screen touch: I2C1
 constexpr unsigned kTouchInt = 12;  // pin 16
 constexpr unsigned kTouchRst = 13;  // pin 17
