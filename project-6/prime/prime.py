@@ -565,6 +565,17 @@ def make_handler(app, port):
                 elif body.get("what") == "alert":
                     app.pico.send("PLAY")  # the meeting alert sound
                 self._send(204, b"", "text/plain")
+            elif self.path == "/head":  # pan-tilt servos: pulse widths in microseconds
+                if body.get("limp"):
+                    app.pico.send("!limp")
+                else:
+                    try:
+                        pan, tilt = int(body.get("pan", 1500)), int(body.get("tilt", 1500))
+                    except (TypeError, ValueError):
+                        pan = tilt = 1500
+                    clamp = lambda v: max(600, min(2400, v))
+                    app.pico.send(f"!look {clamp(pan)} {clamp(tilt)}")
+                self._send(204, b"", "text/plain")
             elif self.path == "/hush":
                 app.mouth.hush()
                 self._send(204, b"", "text/plain")
