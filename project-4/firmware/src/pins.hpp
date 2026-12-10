@@ -12,6 +12,9 @@ constexpr unsigned kRadarRx = 1;  // pin 2, radar TX -> Pico RX
 constexpr unsigned kButton = 11;  // pin 15, push-to-talk: to ground when pressed
 constexpr unsigned kBuzzer = 8;   // pin 11 (keep GP9 unused: same PWM slice)
 constexpr unsigned kAmp = 28;     // pin 34, PWM sound -> 10k/1k divider -> PAM8403 L in
+// Pan-tilt head: both servos on PWM slice 5
+constexpr unsigned kServoPan = 26;   // pin 31, bottom servo's signal
+constexpr unsigned kServoTilt = 27;  // pin 32, top servo's signal
 // Screen touch: I2C1
 constexpr unsigned kTouchInt = 12;  // pin 16
 constexpr unsigned kTouchRst = 13;  // pin 17

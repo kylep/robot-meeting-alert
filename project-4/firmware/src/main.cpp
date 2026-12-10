@@ -125,11 +125,63 @@ void push(uint8_t b) {
 void stop() { g_wr = g_rd; }  // drop queued speech (main loop only)
 }  // namespace amp
 
+// ---------------------------------------------------------------- servos
+// Pan-tilt head: two 9 g servos on one PWM slice (GP26/GP27), 50 Hz, level = pulse
+// width in microseconds. No pulses until the first "!look", so the head stays limp at
+// boot. It moves at a limited speed, so a far target doesn't jerk the head.
+namespace servo {
+constexpr int kMinUs = 600, kMaxUs = 2400, kMidUs = 1500;
+constexpr int kStepUs = 20;  // per 20 ms frame: about 90 degrees a second
+int g_us[2] = {kMidUs, kMidUs}, g_target[2] = {kMidUs, kMidUs};
+bool g_on = false;
+uint32_t g_next = 0;
+
+void write() {
+  uint slice = pwm_gpio_to_slice_num(pins::kServoPan);
+  pwm_set_both_levels(slice, uint16_t(g_on ? g_us[0] : 0), uint16_t(g_on ? g_us[1] : 0));
+}
+
+void init() {
+  pwm_config c = pwm_get_default_config();
+  pwm_config_set_clkdiv(&c, float(clock_get_hz(clk_sys)) / 1e6f);  // 1 tick = 1 us
+  pwm_config_set_wrap(&c, 19999);                                  // 20 ms frame
+  pwm_init(pwm_gpio_to_slice_num(pins::kServoPan), &c, true);
+  write();
+  gpio_set_function(pins::kServoPan, GPIO_FUNC_PWM);
+  gpio_set_function(pins::kServoTilt, GPIO_FUNC_PWM);
+}
+
+// Pulse widths in microseconds; out-of-range values are clamped.
+void look(int pan_us, int tilt_us) {
+  int v[2] = {pan_us, tilt_us};
+  for (int i = 0; i < 2; ++i)
+    g_target[i] = v[i] < kMinUs ? kMinUs : (v[i] > kMaxUs ? kMaxUs : v[i]);
+  if (!g_on) {  // the first pulse can't be eased: the servo's position is unknown
+    g_us[0] = g_target[0], g_us[1] = g_target[1];
+    g_on = true;
+  }
+  write();
+}
+
+void off() { g_on = false; write(); }
+
+void tick(uint32_t now) {
+  if (!g_on || static_cast<int32_t>(now - g_next) < 0) return;
+  g_next = now + 20;
+  for (int i = 0; i < 2; ++i) {
+    int d = g_target[i] - g_us[i];
+    g_us[i] += d > kStepUs ? kStepUs : (d < -kStepUs ? -kStepUs : d);
+  }
+  write();
+}
+}  // namespace servo
+
 void buzzer_init() {  // the buzzer is retired: keep its pin low
   gpio_init(pins::kBuzzer);
   gpio_put(pins::kBuzzer, false);
   gpio_set_dir(pins::kBuzzer, GPIO_OUT);
   amp::init();
+  servo::init();
 }
 
 void apply_outputs() {
@@ -370,6 +422,7 @@ void service() {
   net_service(t);
   g_dev.tick(t, stdio_usb_connected() || g_client != nullptr);
   apply_outputs();
+  servo::tick(t);
   watchdog_update();
 }
 
@@ -436,6 +489,8 @@ int main() {
           if (sscanf(dbg, "pcm %d", &nb) == 1) pcm_left = nb > 0 && nb <= 8192 ? nb : 0, pcm_at = now_ms();
           else if (strcmp(dbg, "hush") == 0) amp::stop();
           else if (sscanf(dbg, "tvol %d", &nb) == 1) amp::set_tone_volume(nb), printf("tvol %d\n", nb);
+          else if (int pu, tu; sscanf(dbg, "look %d %d", &pu, &tu) == 2) servo::look(pu, tu), printf("look %d %d\n", servo::g_target[0], servo::g_target[1]);
+          else if (strcmp(dbg, "limp") == 0) servo::off(), printf("limp\n");
           else if (strcmp(dbg, "amp") == 0) printf("amp space %lu underruns %lu\n", (unsigned long)amp::space(), (unsigned long)amp::g_underruns);
           else buddy::command(dbg);
           dbg_n = -1;
