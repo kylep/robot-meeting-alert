@@ -11,7 +11,7 @@
 // head, because the printed hole's real size isn't known. part = "pin": one, of shaft_d.
 
 part = "set";
-shaft_d = 2.6;
+shaft_d = 2.4;      // the size that fitted best in the printed 2.8 mm hole
 
 len = 15;            // under the head: arm 4 + gap 6 + post 4, and 1 over, so the full width
                      // still sits in the post if the bracket is 2 mm further back. The servo is 6 mm beyond.
