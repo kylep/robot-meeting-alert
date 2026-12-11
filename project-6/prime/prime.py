@@ -119,7 +119,13 @@ class App:
                       "speaker": "buddy" if v.get("output") == "pico" else "laptop"}
         self.mixer.update({k: x for k, x in self.load_state().get("mixer", {}).items() if k in self.mixer})
         self.apply_mixer()
-        self.pico.on_connect = lambda: self.pico.send(f"!tvol {int(self.mixer['sounds'])}")
+        self.head_on = False  # are the servos being driven? The Pico starts limp.
+
+        def pico_connected():
+            self.head_on = False  # a fresh Pico starts limp; after a robot-prime restart,
+            self.pico.send("!limp")  # make it limp too, so the panel's state is the truth
+            self.pico.send(f"!tvol {int(self.mixer['sounds'])}")
+        self.pico.on_connect = pico_connected
         self.brain = Brain(b, self.tools(), self.on_delta, self.on_reply, self.on_event, self.log)
 
     # ------------------------------------------------------------------ switches
@@ -447,6 +453,7 @@ class App:
             "voice": {"speaking": self.mouth.speaking,
                       "latency": round(self.mouth.last_latency, 2) if self.mouth.last_latency else None},
             "brain": {"status": self.brain.status, "busy": self.brain.busy, "draft": strip_tag(self.draft)},
+            "head": {"on": self.head_on},
             "disk": self.disk, "cap": self.history.cap,
             "logs": logs, "chat": chat, "mixer": self.mixer,
         }
@@ -568,6 +575,7 @@ def make_handler(app, port):
             elif self.path == "/head":  # pan-tilt servos: pulse widths in microseconds
                 if body.get("limp"):
                     app.pico.send("!limp")
+                    app.head_on = False
                 else:
                     try:
                         pan, tilt = int(body.get("pan", 1500)), int(body.get("tilt", 1500))
@@ -579,6 +587,7 @@ def make_handler(app, port):
                     except (TypeError, ValueError):
                         speed = 990
                     app.pico.send(f"!look {clamp(pan)} {clamp(tilt)} {speed}")
+                    app.head_on = True
                 self._send(204, b"", "text/plain")
             elif self.path == "/hush":
                 app.mouth.hush()

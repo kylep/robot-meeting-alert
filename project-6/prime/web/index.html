@@ -107,10 +107,10 @@
         <b>Beeps</b><input type="range" id="mx-sounds" min="0" max="100" step="5" title="Meeting alerts, game sounds, button beeps"><output id="ov-sounds"></output><button type="button" class="mini" id="ta" title="Play the meeting alert">▶</button>
         <b>Speaker</b><span class="seg"><button type="button" id="sp-buddy">Buddy</button><button type="button" id="sp-laptop">Laptop</button></span>
       </div>
-      <h2 style="margin-top:10px">Head</h2>
+      <h2 style="margin-top:10px"><span>Head</span> <span id="headst"></span></h2>
       <div class="mix">
         <b>Pan</b><input type="range" id="hd-pan" min="600" max="2400" step="10" value="1500"><output id="oh-pan">1500</output><button type="button" class="mini" id="hd-mid" title="Both to the middle">Centre</button>
-        <b>Tilt</b><input type="range" id="hd-tilt" min="600" max="2400" step="10" value="1500"><output id="oh-tilt">1500</output><button type="button" class="mini" id="hd-limp" title="Stop driving the servos">Limp</button>
+        <b>Tilt</b><input type="range" id="hd-tilt" min="600" max="2400" step="10" value="1500"><output id="oh-tilt">1500</output><button type="button" class="mini" id="hd-limp" title="Stop driving the servos: they relax and the head can be turned by hand">Limp</button>
         <b>Speed</b><input type="range" id="hd-speed" min="10" max="400" step="10" value="90" title="How fast the head turns, in degrees a second"><output id="oh-speed">90°/s</output><span></span>
       </div>
     </section>
@@ -187,6 +187,11 @@ es.onmessage = e => {
   $("voicest").textContent = (s.voice.speaking ? "speaking" : "quiet") + (s.voice.latency != null ? ` · last sentence made in ${s.voice.latency} s` : "");
   $("disk").textContent = s.disk ? `${gb(s.disk)} of ${gb(s.cap)}` : `cap ${gb(s.cap)}`;
   showMixer(s.mixer);
+  headOn = s.head.on;
+  status($("headst"), headOn ? "holding position" : "limp (servos off)", headOn);
+  $("hd-limp").textContent = headOn ? "Limp" : "Hold";
+  $("hd-limp").title = headOn ? "Stop driving the servos: they relax and the head can be turned by hand"
+                               : "Drive the servos to the sliders' position (the first move snaps, it isn't eased)";
   for (const [, role, text] of s.chat) addMsg(role, text);
   if (s.brain.draft) {
     if (!draftEl) { draftEl = document.createElement("div"); draftEl.className = "m buddy draft"; msgs.appendChild(draftEl); }
@@ -257,7 +262,8 @@ $("hd-mid").onclick = () => {
   for (const k of ["pan", "tilt"]) { $("hd-" + k).value = 1500; $("oh-" + k).textContent = 1500; }
   sendHead();
 };
-$("hd-limp").onclick = () => post("/head", { limp: true });
+let headOn = false;
+$("hd-limp").onclick = () => headOn ? post("/head", { limp: true }) : sendHead();
 $("tv").onclick = () => post("/test", { what: "voice" });
 $("ta").onclick = () => post("/test", { what: "alert" });
 $("camsw").onclick = () => post("/camera", { on: !camOn });
