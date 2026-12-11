@@ -36,6 +36,8 @@ horn_rise = 1.0;    // fin's top above the shaft's tip once pressed on
 
 // ---- fit ----
 cl = 0.3;           // gap around the servo case, each side
+cable_w = 5;    // servo ribbon is about 3.8 wide
+cable_d = 1.5;  // and about 1.2 thick
 horn_cl = 0.2;      // gap around the fin, each side
 
 // ---- parts ----
@@ -118,6 +120,9 @@ module base() {
       translate([-pocket_l / 2, -pocket_w / 2, -eps]) cube([pocket_l, pocket_w, plate_t + ear_z + 2 * eps]);
       // the cable leaves through either end
       translate([-bl / 2 - eps, -3, plate_t]) cube([bl + 2 * eps, 6, 9]);
+      // a groove down each end wall: the cable rides in it while the servo is lowered in
+      for (s = [-1, 1]) translate([s * (pocket_l / 2 + cable_d / 2 - eps), 0, plate_t + (ear_z + eps) / 2 + eps])
+        cube([cable_d + 2 * eps, cable_w, ear_z + 2 * eps], center = true);
       for (s = [-1, 1]) translate([s * hole_sp / 2, 0, plate_t + ear_z - 10]) cylinder(d = pilot_d, h = 10 + eps);
     }
     for (sx = [-1, 1], sy = [-1, 1])
@@ -188,12 +193,14 @@ module bracket() {  // origin: on the tilt shaft's line, at the yoke's y = 0
   }
 }
 
-module coupon() {  // slice of the servo pocket + one fin recess
-  difference() {
-    translate([-pocket_l / 2 - 3, -pocket_w / 2 - 3, 0]) cube([pocket_l + 6, pocket_w + 6, 5]);
-    translate([-pocket_l / 2, -pocket_w / 2, -eps]) cube([pocket_l, pocket_w, 5 + 2 * eps]);
+module coupon() {  // the base's servo block on its own (pocket, cable grooves, notch) + one fin recess
+  bl = pocket_l + 2 * block_wall_x;
+  bw = pocket_w + 2 * block_wall_y;
+  translate([shaft_x, 0, -plate_t]) intersection() {
+    base();
+    translate([-shaft_x - bl / 2, -bw / 2, plate_t]) cube([bl, bw, ear_z + 1]);
   }
-  translate([0, 22, 0]) difference() {
+  translate([0, bw / 2 + 10, 0]) difference() {
     translate([-20, -7, 0]) cube([40, 14, yoke_t]);
     translate([0, 0, yoke_t]) mirror([0, 0, 1]) horn_cuts(yoke_t);
   }
