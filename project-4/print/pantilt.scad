@@ -4,8 +4,8 @@
 //   yoke    - sits on the pan servo's fin (horn) and holds the tilt servo on its side
 //   bracket - a U over the tilt servo: one arm on the servo's fin, the other on an M3
 //             bolt through the yoke's rear post, with the camera shelf on top
-// Print the fit-test coupon first (part = "coupon"): a slice of the servo pocket and
-// one fin recess. If a servo or fin is tight or loose, change the numbers below.
+// Print the fit-test coupon first (part = "coupon"): the base's servo block on its own.
+// If the servo is tight or loose in it, change the numbers below.
 //
 //   openscad -D 'part="plate"' -o pantilt.stl pantilt.scad
 //
@@ -36,9 +36,12 @@ horn_rise = 1.0;    // fin's top above the shaft's tip once pressed on
 
 // ---- fit ----
 cl = 0.3;           // gap around the servo case, each side
-cable_w = 5;    // servo ribbon is about 3.8 wide
-cable_d = 1.5;  // and about 1.2 thick
+cable_w = 5.5;      // slot for the servo's ribbon (about 3.8 wide)
 horn_cl = 0.2;      // gap around the fin, each side
+fin_screw = 8;      // length (under the head) of the screws driven into a fin's arms. The plastic over each
+                    // fin is this minus 2, so the screw bites 2 mm into the fin and stops short of the servo
+                    // case behind it. Use screws of this length: shorter ones won't reach the fin.
+horn_rot = 20;      // pan fin's angle in the yoke floor: keeps both of its screws clear of the uprights
 
 // ---- parts ----
 plate_t = 3;                    // base plate
@@ -46,19 +49,21 @@ base_w = 60; base_d = 40;
 block_wall_x = 6.8;             // block ends: room for the ear screws
 block_wall_y = 3.4;
 yoke_t = 4.5;                   // yoke floor
-servo_lift = 3.5;               // tilt servo sits this far above the yoke floor (screw heads under it)
+servo_lift = max(5.5, fin_screw - 2 - (yoke_t - horn_t) + 3);  // tilt servo above the yoke floor: fin screw heads sit under it
 wall_t = 5;                     // uprights the tilt servo's ears screw to
-arm_t = 4.5;                    // bracket's upright plate
-shelf_h = 22;                   // shelf underside above the tilt shaft
+arm_t = fin_screw - 2 + horn_t;                 // bracket's upright plate
+fin_pad = fin_screw - 2 - (yoke_t - horn_t);    // rib on the yoke floor over the pan fin
+shelf_h = 26;                   // shelf underside above the tilt shaft
 shelf_t = 3;
 shelf_w = 32;
 // far-side pivot: an M3 bolt screws into the bracket's rear arm and turns in the yoke's post
-pivot_hole_d = 3.4;             // the bolt turns in this
+pivot_hole_d = 4.0;             // the bolt turns in this (a slot this tall: half a mm of give up and down)
+pivot_slot = 3;                 // and this much longer sideways: the shaft's exact place along the case isn't known
 pivot_thread_d = 2.8;           // the bolt cuts its own thread in this
 post_t = 4;                     // yoke's rear post
-post_gap = 6;                   // tilt servo's bottom to the post: room for the bolt's tip (M3 x 12 to 16)
+post_gap = 7;                   // tilt servo's bottom to the post: room for the bolt's tip (M3 x 16; a 20 can touch the servo)
 rear_arm_t = 4;
-arm_gap = 2.5;                  // post to rear arm: free play along the shaft, so nothing can wedge
+arm_gap = 6;                    // post to rear arm: free play along the shaft, and room to slide the bracket on
 
 $fn = 48;
 eps = 0.01;
@@ -118,12 +123,14 @@ module base() {
     translate([-shaft_x, 0, 0]) {
       // open right through the floor: the servo hangs by its ears, so its exact height doesn't matter
       translate([-pocket_l / 2, -pocket_w / 2, -eps]) cube([pocket_l, pocket_w, plate_t + ear_z + 2 * eps]);
-      // the cable leaves through either end
-      translate([-bl / 2 - eps, -3, plate_t]) cube([bl + 2 * eps, 6, 9]);
-      // a groove down each end wall: the cable rides in it while the servo is lowered in
-      for (s = [-1, 1]) translate([s * (pocket_l / 2 + cable_d / 2 - eps), 0, plate_t + (ear_z + eps) / 2 + eps])
-        cube([cable_d + 2 * eps, cable_w, ear_z + 2 * eps], center = true);
-      for (s = [-1, 1]) translate([s * hole_sp / 2, 0, plate_t + ear_z - 10]) cylinder(d = pilot_d, h = 10 + eps);
+      // The cable leaves the case at the bottom of the end away from the shaft (seen on the real
+      // servo). That end wall has a slot open to the top, so the cable just drops in with the
+      // servo; no screw at that end.
+      // It also runs through the plate and out to its edge: the servo's real height below the
+      // ears isn't known, so the cable may sit lower than the drawing says.
+      translate([-pocket_l / 2 + eps - base_w, -cable_w / 2, -eps]) cube([base_w, cable_w, plate_t + ear_z + 2 * eps]);
+      // one ear screw, at the shaft end
+      translate([hole_sp / 2, 0, plate_t + ear_z - 10]) cylinder(d = pilot_d, h = 10 + eps);
     }
     for (sx = [-1, 1], sy = [-1, 1])
       translate([sx * (base_w / 2 - 5), sy * (base_d / 2 - 5), -eps]) cylinder(d = 3.4, h = plate_t + 2 * eps);
@@ -133,7 +140,7 @@ module base() {
 yoke_x0 = -shaft_x - ear_span / 2 - 1.5;
 yoke_x1 = 20;
 yoke_y0 = post_y0;
-yoke_y1 = arm_y - 1.5;
+yoke_y1 = arm_y - 3.5;   // floor stops short of the bracket's front arm, even if the fin sits 2 mm back
 
 module yoke() {  // origin: on the pan shaft's line, z = 0 at the floor's underside
   up_h = servo_lift + pocket_w;
@@ -148,16 +155,19 @@ module yoke() {  // origin: on the pan shaft's line, z = 0 at the floor's unders
           translate([x[0], wall_front - wall_t - 8, yoke_t - eps]) cube([x[1] - x[0], 8, eps]);
         }
       }
+      // rib over the pan fin, so a fin_screw's tip can't reach the pan servo
+      rotate([0, 0, horn_rot]) hull() for (s = [-1, 1]) translate([s * 14, 0, yoke_t - eps]) cylinder(d = 7, h = fin_pad);
       // rear post: carries the far end of the bracket on a bolt
       translate([0, post_y1, 0]) rotate([90, 0, 0]) linear_extrude(post_t) hull() {
         translate([-13, yoke_t - eps]) square([26, eps]);
         translate([0, axis_z]) circle(d = 13);
       }
     }
-    horn_cuts(yoke_t);
+    rotate([0, 0, horn_rot]) horn_cuts(yoke_t + fin_pad);
     for (s = [-1, 1]) translate([-shaft_x + s * hole_sp / 2, wall_front + eps, axis_z])
       rotate([90, 0, 0]) cylinder(d = pilot_d, h = wall_t + 9);
-    translate([0, post_y1 + eps, axis_z]) rotate([90, 0, 0]) cylinder(d = pivot_hole_d, h = post_t + 2 * eps);
+    hull() for (s = [-1, 1]) translate([s * pivot_slot / 2, post_y1 + eps, axis_z]) rotate([90, 0, 0])
+      cylinder(d = pivot_hole_d, h = post_t + 2 * eps);
   }
 }
 
@@ -193,16 +203,12 @@ module bracket() {  // origin: on the tilt shaft's line, at the yoke's y = 0
   }
 }
 
-module coupon() {  // the base's servo block on its own (pocket, cable grooves, notch) + one fin recess
+module coupon() {  // the base's servo block on its own, with the plate under it
   bl = pocket_l + 2 * block_wall_x;
   bw = pocket_w + 2 * block_wall_y;
-  translate([shaft_x, 0, -plate_t]) intersection() {
+  translate([shaft_x, 0, 0]) intersection() {
     base();
-    translate([-shaft_x - bl / 2, -bw / 2, plate_t]) cube([bl, bw, ear_z + 1]);
-  }
-  translate([0, bw / 2 + 10, 0]) difference() {
-    translate([-20, -7, 0]) cube([40, 14, yoke_t]);
-    translate([0, 0, yoke_t]) mirror([0, 0, 1]) horn_cuts(yoke_t);
+    translate([-shaft_x - bl / 2, -bw / 2, 0]) cube([bl, bw, plate_t + ear_z + 1]);
   }
 }
 
@@ -249,5 +255,4 @@ if (part == "assembly") {
   base();
   translate([58, 0, 0]) yoke();
   translate([0, 58, shelf_h + shelf_t]) rotate([180, 0, 0]) bracket();
-  translate([66, 44, 0]) coupon();
 }
