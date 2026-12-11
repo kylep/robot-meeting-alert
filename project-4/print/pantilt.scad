@@ -81,6 +81,7 @@ post_y0 = post_y1 - post_t;
 rear_y1 = post_y0 - arm_gap;               // rear arm's front face
 rear_y0 = rear_y1 - rear_arm_t;
 shelf_len = arm_y + arm_t - rear_y0;
+shelf_pilots = [for (x = [-11, 0, 11], y = [-18, 0]) [x, y]];  // from the shelf's middle
 
 module servo() {  // origin: centre of the case bottom, shaft up
   color("RoyalBlue") {
@@ -200,6 +201,10 @@ module bracket() {  // origin: on the tilt shaft's line, at the yoke's y = 0
     for (sx = [-1, 1], y = [-12, 6]) hull() for (dy = [0, 6])
       translate([sx * 11, yc + y + dy, shelf_h - eps]) cylinder(d = 3, h = shelf_t + 2 * eps);
     for (y = [-9, 9]) translate([0, yc + y, shelf_h - eps]) cylinder(d = 3.4, h = shelf_t + 2 * eps);
+    // spare pilot holes for mounting something bigger: an M3 or a small wood screw cuts
+    // its own thread, or drill them out. Kept clear of the fillets at both ends.
+    for (p = shelf_pilots) translate([p[0], yc + p[1], shelf_h - eps])
+      cylinder(d = pivot_thread_d, h = shelf_t + 2 * eps);
   }
 }
 
