@@ -43,7 +43,7 @@ base_w = 60; base_d = 40;
 block_wall_x = 6.8;             // block ends: room for the ear screws
 block_wall_y = 3.4;
 yoke_t = 4.5;                   // yoke floor
-servo_lift = 2;                 // tilt servo sits this far above the yoke floor (screw heads under it)
+servo_lift = 3.5;                //  tilt servo sits this far above the yoke floor (screw heads under it)
 wall_t = 5;                     // uprights the tilt servo's ears screw to
 arm_t = 4.5;                    // bracket's upright plate
 shelf_h = 22;                   // shelf underside above the tilt shaft
@@ -95,7 +95,8 @@ module base() {
       translate([-shaft_x - bl / 2, -bw / 2, 0]) cube([bl, bw, plate_t + ear_z]);
     }
     translate([-shaft_x, 0, 0]) {
-      translate([-pocket_l / 2, -pocket_w / 2, plate_t]) cube([pocket_l, pocket_w, ear_z + eps]);
+      // open right through the floor: the servo hangs by its ears, so its exact height doesn't matter
+      translate([-pocket_l / 2, -pocket_w / 2, -eps]) cube([pocket_l, pocket_w, plate_t + ear_z + 2 * eps]);
       // the cable leaves through either end
       translate([-bl / 2 - eps, -3, plate_t]) cube([bl + 2 * eps, 6, 9]);
       for (s = [-1, 1]) translate([s * hole_sp / 2, 0, plate_t + ear_z - 10]) cylinder(d = pilot_d, h = 10 + eps);
