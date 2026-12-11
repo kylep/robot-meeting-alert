@@ -574,7 +574,11 @@ def make_handler(app, port):
                     except (TypeError, ValueError):
                         pan = tilt = 1500
                     clamp = lambda v: max(600, min(2400, v))
-                    app.pico.send(f"!look {clamp(pan)} {clamp(tilt)}")
+                    try:  # degrees a second; the servo moves about 1 degree per 11 us
+                        speed = max(5, min(600, int(body.get("speed", 90)))) * 11
+                    except (TypeError, ValueError):
+                        speed = 990
+                    app.pico.send(f"!look {clamp(pan)} {clamp(tilt)} {speed}")
                 self._send(204, b"", "text/plain")
             elif self.path == "/hush":
                 app.mouth.hush()

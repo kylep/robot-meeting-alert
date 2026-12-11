@@ -128,13 +128,15 @@ void stop() { g_wr = g_rd; }  // drop queued speech (main loop only)
 // ---------------------------------------------------------------- servos
 // Pan-tilt head: two 9 g servos on one PWM slice (GP26/GP27), 50 Hz, level = pulse
 // width in microseconds. No pulses until the first "!look", so the head stays limp at
-// boot. It moves at a limited speed, so a far target doesn't jerk the head.
+// boot. It moves at a set speed (measured against the clock, so a busy main loop
+// doesn't slow it), so a far target doesn't jerk the head.
 namespace servo {
 constexpr int kMinUs = 600, kMaxUs = 2400, kMidUs = 1500;
-constexpr int kStepUs = 20;  // per 20 ms frame: about 90 degrees a second
+int g_speed = 1000;  // microseconds of pulse width per second: about 90 degrees a second
 int g_us[2] = {kMidUs, kMidUs}, g_target[2] = {kMidUs, kMidUs};
 bool g_on = false;
-uint32_t g_next = 0;
+uint32_t g_last = 0;
+int g_carry = 0;  // thousandths of a microsecond not yet moved
 
 void write() {
   uint slice = pwm_gpio_to_slice_num(pins::kServoPan);
@@ -151,8 +153,10 @@ void init() {
   gpio_set_function(pins::kServoTilt, GPIO_FUNC_PWM);
 }
 
-// Pulse widths in microseconds; out-of-range values are clamped.
-void look(int pan_us, int tilt_us) {
+// Pulse widths in microseconds; out-of-range values are clamped. speed is in
+// microseconds per second (0 = keep the current speed).
+void look(int pan_us, int tilt_us, int speed = 0) {
+  if (speed > 0) g_speed = speed < 50 ? 50 : (speed > 20000 ? 20000 : speed);
   int v[2] = {pan_us, tilt_us};
   for (int i = 0; i < 2; ++i)
     g_target[i] = v[i] < kMinUs ? kMinUs : (v[i] > kMaxUs ? kMaxUs : v[i]);
@@ -166,11 +170,17 @@ void look(int pan_us, int tilt_us) {
 void off() { g_on = false; write(); }
 
 void tick(uint32_t now) {
-  if (!g_on || static_cast<int32_t>(now - g_next) < 0) return;
-  g_next = now + 20;
+  uint32_t dt = now - g_last;
+  if (dt < 10) return;
+  g_last = now;
+  if (!g_on) return;
+  if (dt > 100) dt = 100;  // after a stall, don't lurch
+  int moved = g_speed * int(dt) + g_carry;
+  int step = moved / 1000;
+  g_carry = moved % 1000;
   for (int i = 0; i < 2; ++i) {
     int d = g_target[i] - g_us[i];
-    g_us[i] += d > kStepUs ? kStepUs : (d < -kStepUs ? -kStepUs : d);
+    g_us[i] += d > step ? step : (d < -step ? -step : d);
   }
   write();
 }
@@ -489,7 +499,7 @@ int main() {
           if (sscanf(dbg, "pcm %d", &nb) == 1) pcm_left = nb > 0 && nb <= 8192 ? nb : 0, pcm_at = now_ms();
           else if (strcmp(dbg, "hush") == 0) amp::stop();
           else if (sscanf(dbg, "tvol %d", &nb) == 1) amp::set_tone_volume(nb), printf("tvol %d\n", nb);
-          else if (int pu, tu; sscanf(dbg, "look %d %d", &pu, &tu) == 2) servo::look(pu, tu), printf("look %d %d\n", servo::g_target[0], servo::g_target[1]);
+          else if (int pu, tu, sp = 0; sscanf(dbg, "look %d %d %d", &pu, &tu, &sp) >= 2) servo::look(pu, tu, sp), printf("look %d %d %d\n", servo::g_target[0], servo::g_target[1], servo::g_speed);
           else if (strcmp(dbg, "limp") == 0) servo::off(), printf("limp\n");
           else if (strcmp(dbg, "amp") == 0) printf("amp space %lu underruns %lu\n", (unsigned long)amp::space(), (unsigned long)amp::g_underruns);
           else buddy::command(dbg);

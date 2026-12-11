@@ -27,9 +27,9 @@ hole_sp = 27.8;     // between the two ear screw holes
 pilot_d = 1.6;      // hole the ear screws cut their own thread into
 
 // ---- fin (the double-arm horn from the servo's bag) ----
-horn_len = 33.4;    // tip to tip
-horn_hub_d = 7.6;   // round middle
-horn_tip_d = 4.6;   // width at the tips
+horn_len = 34.4;    // tip to tip (measured: about 34)
+horn_hub_d = 8.0;   // round middle (measured)
+horn_tip_d = 5.0;   // width at the tips (not measured yet)
 horn_t = 2.0;       // recess depth (arm thickness + a little)
 horn_rise = 1.0;    // fin's top above the shaft's tip once pressed on
 
@@ -107,7 +107,7 @@ module base() {
 }
 
 yoke_x0 = -shaft_x - ear_span / 2 - 1.5;
-yoke_x1 = 18;
+yoke_x1 = 20;
 yoke_y0 = -17;
 yoke_y1 = arm_y - 1.5;
 
