@@ -2,6 +2,7 @@
 // buzzer; all behaviour in ../../project-3/shared/rma3) plus the touch screen
 // and radar (buddy.cpp). The knob and the RGB LED are gone: volume is fixed for
 // now, and the screen shows the meeting colour.
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -9,6 +10,7 @@
 #include "hardware/flash.h"
 #include "hardware/irq.h"
 #include "hardware/pwm.h"
+#include "hardware/sync.h"
 #include "hardware/watchdog.h"
 #include "lwip/apps/mdns.h"
 #include "lwip/ip4_addr.h"
@@ -128,15 +130,18 @@ void stop() { g_wr = g_rd; }  // drop queued speech (main loop only)
 // ---------------------------------------------------------------- servos
 // Pan-tilt head: two 9 g servos on one PWM slice (GP26/GP27), 50 Hz, level = pulse
 // width in microseconds. No pulses until the first "!look", so the head stays limp at
-// boot. It moves at a set speed (measured against the clock, so a busy main loop
-// doesn't slow it), so a far target doesn't jerk the head.
+// boot. It moves at a set speed, so a far target doesn't jerk the head. The easing
+// runs from a 10 ms hardware timer, not the main loop: a screen redraw holds the loop
+// for up to ~100 ms, and stepping from there made the head move in ~10 Hz hops.
 namespace servo {
 constexpr int kMinUs = 600, kMaxUs = 2400, kMidUs = 1500;
-int g_speed = 1000;  // microseconds of pulse width per second: about 90 degrees a second
+int g_speed = 1000;   // top speed, microseconds of pulse width per second: about 90 degrees a second
+int g_accel = 1500;   // us/s/s: 90 deg/s is reached in about 0.66 s; gentle enough that a
+                      // slider pausing for a moment mid-drag doesn't make the head stop and start
 int g_us[2] = {kMidUs, kMidUs}, g_target[2] = {kMidUs, kMidUs};
+float g_pos[2] = {kMidUs, kMidUs}, g_vel[2] = {0, 0};  // eased position and its speed (us/s)
 bool g_on = false;
-uint32_t g_last = 0;
-int g_carry = 0;  // thousandths of a microsecond not yet moved
+uint64_t g_last = 0;
 
 void write() {
   uint slice = pwm_gpio_to_slice_num(pins::kServoPan);
@@ -154,36 +159,63 @@ void init() {
 }
 
 // Pulse widths in microseconds; out-of-range values are clamped. speed is in
-// microseconds per second (0 = keep the current speed).
+// microseconds per second (0 = keep the current speed). A new target mid-move keeps
+// the head's current speed, so a stream of targets (a dragged slider) stays smooth.
 void look(int pan_us, int tilt_us, int speed = 0) {
+  uint32_t irq = save_and_disable_interrupts();  // the timer reads these
   if (speed > 0) g_speed = speed < 50 ? 50 : (speed > 20000 ? 20000 : speed);
   int v[2] = {pan_us, tilt_us};
   for (int i = 0; i < 2; ++i)
     g_target[i] = v[i] < kMinUs ? kMinUs : (v[i] > kMaxUs ? kMaxUs : v[i]);
   if (!g_on) {  // the first pulse can't be eased: the servo's position is unknown
-    g_us[0] = g_target[0], g_us[1] = g_target[1];
+    for (int i = 0; i < 2; ++i) g_us[i] = g_target[i], g_pos[i] = float(g_target[i]), g_vel[i] = 0;
     g_on = true;
   }
   write();
+  restore_interrupts(irq);
 }
 
-void off() { g_on = false; write(); }
+void set_accel(int a) { g_accel = a < 200 ? 200 : (a > 100000 ? 100000 : a); }
 
-void tick(uint32_t now) {
-  uint32_t dt = now - g_last;
-  if (dt < 10) return;
-  g_last = now;
+void off() {
+  uint32_t irq = save_and_disable_interrupts();
+  g_on = false;
+  g_vel[0] = g_vel[1] = 0;
+  write();
+  restore_interrupts(irq);
+}
+
+// Each axis speeds up at g_accel to g_speed, and slows down in time to stop on target.
+void tick(uint64_t now_us) {
+  float dt = float(now_us - g_last) * 1e-6f;
+  g_last = now_us;
   if (!g_on) return;
-  if (dt > 100) dt = 100;  // after a stall, don't lurch
-  int moved = g_speed * int(dt) + g_carry;
-  int step = moved / 1000;
-  g_carry = moved % 1000;
+  if (dt > 0.1f) dt = 0.1f;  // after a stall, don't lurch
+  float a = float(g_accel), vmax = float(g_speed);
   for (int i = 0; i < 2; ++i) {
-    int d = g_target[i] - g_us[i];
-    g_us[i] += d > step ? step : (d < -step ? -step : d);
+    float d = float(g_target[i]) - g_pos[i];
+    if (d > -0.5f && d < 0.5f && g_vel[i] > -a * dt && g_vel[i] < a * dt) {
+      g_pos[i] = float(g_target[i]), g_vel[i] = 0;
+    } else {
+      float stop = sqrtf(2.f * a * (d < 0 ? -d : d));  // fastest speed that can still stop in time
+      float want = (d < 0 ? -1.f : 1.f) * (stop < vmax ? stop : vmax);
+      float dv = want - g_vel[i], lim = a * dt;
+      g_vel[i] += dv > lim ? lim : (dv < -lim ? -lim : dv);
+      float next = g_pos[i] + g_vel[i] * dt;
+      if ((float(g_target[i]) - next) * d < 0 && (g_vel[i] > 0) == (d > 0)) next = float(g_target[i]), g_vel[i] = 0;
+      g_pos[i] = next;
+    }
+    g_us[i] = int(g_pos[i] + 0.5f);
   }
   write();
 }
+
+repeating_timer g_timer;
+bool on_timer(repeating_timer*) {
+  tick(time_us_64());
+  return true;
+}
+void start() { add_repeating_timer_ms(-10, on_timer, nullptr, &g_timer); }
 }  // namespace servo
 
 void buzzer_init() {  // the buzzer is retired: keep its pin low
@@ -192,6 +224,7 @@ void buzzer_init() {  // the buzzer is retired: keep its pin low
   gpio_set_dir(pins::kBuzzer, GPIO_OUT);
   amp::init();
   servo::init();
+  servo::start();
 }
 
 void apply_outputs() {
@@ -432,7 +465,6 @@ void service() {
   net_service(t);
   g_dev.tick(t, stdio_usb_connected() || g_client != nullptr);
   apply_outputs();
-  servo::tick(t);
   watchdog_update();
 }
 
@@ -501,6 +533,7 @@ int main() {
           else if (sscanf(dbg, "tvol %d", &nb) == 1) amp::set_tone_volume(nb), printf("tvol %d\n", nb);
           else if (int pu, tu, sp = 0; sscanf(dbg, "look %d %d %d", &pu, &tu, &sp) >= 2) servo::look(pu, tu, sp), printf("look %d %d %d\n", servo::g_target[0], servo::g_target[1], servo::g_speed);
           else if (strcmp(dbg, "limp") == 0) servo::off(), printf("limp\n");
+          else if (sscanf(dbg, "saccel %d", &nb) == 1) servo::set_accel(nb), printf("saccel %d\n", servo::g_accel);
           else if (strcmp(dbg, "amp") == 0) printf("amp space %lu underruns %lu\n", (unsigned long)amp::space(), (unsigned long)amp::g_underruns);
           else buddy::command(dbg);
           dbg_n = -1;

@@ -237,12 +237,20 @@ $("hd-speed").addEventListener("input", () => {
   $("oh-speed").textContent = $("hd-speed").value + "°/s";
   try { localStorage.setItem("headSpeed", $("hd-speed").value); } catch (e) {}
 });
+// While dragging, send at most every 60 ms (and always the last value). Waiting for the
+// slider to rest instead made the head sit still mid-drag and then jump.
+let headLast = 0;
+const queueHead = () => {
+  const wait = 60 - (performance.now() - headLast);
+  const go = () => { headTimer = null; headLast = performance.now(); sendHead(); };
+  if (wait <= 0) { clearTimeout(headTimer); go(); }
+  else if (!headTimer) headTimer = setTimeout(go, wait);
+};
 for (const k of ["pan", "tilt"]) {
   const el = $("hd-" + k);
   el.addEventListener("input", () => {
     $("oh-" + k).textContent = el.value;
-    clearTimeout(headTimer);
-    headTimer = setTimeout(sendHead, 80);
+    queueHead();
   });
 }
 $("hd-mid").onclick = () => {
