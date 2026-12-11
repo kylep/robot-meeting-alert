@@ -2,7 +2,8 @@
 // Three printed parts, no supports needed:
 //   base    - holds the pan servo upright; screws down through four corner holes
 //   yoke    - sits on the pan servo's fin (horn) and holds the tilt servo on its side
-//   bracket - sits on the tilt servo's fin and carries the camera shelf
+//   bracket - a U over the tilt servo: one arm on the servo's fin, the other on an M3
+//             bolt through the yoke's rear post, with the camera shelf on top
 // Print the fit-test coupon first (part = "coupon"): a slice of the servo pocket and
 // one fin recess. If a servo or fin is tight or loose, change the numbers below.
 //
@@ -43,12 +44,19 @@ base_w = 60; base_d = 40;
 block_wall_x = 6.8;             // block ends: room for the ear screws
 block_wall_y = 3.4;
 yoke_t = 4.5;                   // yoke floor
-servo_lift = 3.5;                //  tilt servo sits this far above the yoke floor (screw heads under it)
+servo_lift = 3.5;               // tilt servo sits this far above the yoke floor (screw heads under it)
 wall_t = 5;                     // uprights the tilt servo's ears screw to
 arm_t = 4.5;                    // bracket's upright plate
 shelf_h = 22;                   // shelf underside above the tilt shaft
 shelf_t = 3;
-shelf_w = 32; shelf_len = 34;
+shelf_w = 32;
+// far-side pivot: an M3 bolt screws into the bracket's rear arm and turns in the yoke's post
+pivot_hole_d = 3.4;             // the bolt turns in this
+pivot_thread_d = 2.8;           // the bolt cuts its own thread in this
+post_t = 4;                     // yoke's rear post
+post_gap = 6;                   // tilt servo's bottom to the post: room for the bolt's tip (M3 x 12 to 16)
+rear_arm_t = 4;
+arm_gap = 2.5;                  // post to rear arm: free play along the shaft, so nothing can wedge
 
 $fn = 48;
 eps = 0.01;
@@ -61,6 +69,11 @@ yoke_z = plate_t + case_top + shaft_h + horn_rise - horn_t;  // yoke floor under
 axis_z = yoke_t + servo_lift + pocket_w / 2;                 // tilt shaft above the yoke underside
 wall_front = -0.5;                                           // y of the face the ears sit on
 arm_y = wall_front + ear_t + top_h + shaft_h + horn_rise - horn_t;  // bracket plate's back face
+post_y1 = wall_front - ear_z - post_gap;   // post's front face
+post_y0 = post_y1 - post_t;
+rear_y1 = post_y0 - arm_gap;               // rear arm's front face
+rear_y0 = rear_y1 - rear_arm_t;
+shelf_len = arm_y + arm_t - rear_y0;
 
 module servo() {  // origin: centre of the case bottom, shaft up
   color("RoyalBlue") {
@@ -79,8 +92,14 @@ module horn2d(extra = 0) {
 
 // Cuts for a fin lying along x, sunk into the face at z = 0 (cutting upward):
 // the recess, a middle hole for the hub and its screw, and two slots for screws into the arms.
-module horn_cuts(through) {
+// slope > 0 leans one long wall of the recess over at 45 degrees (toward +y), so it
+// prints without support when the recess is cut into an upright wall.
+module horn_cuts(through, slope = 0) {
   translate([0, 0, -eps]) linear_extrude(horn_t + eps) horn2d(horn_cl);
+  if (slope > 0) hull() {
+    translate([0, 0, horn_t - eps]) linear_extrude(eps) horn2d(horn_cl);
+    translate([0, slope, -eps]) linear_extrude(eps) horn2d(horn_cl);
+  }
   translate([0, 0, -eps]) cylinder(d = horn_hub_d + 0.6, h = through + 2 * eps);
   for (s = [-1, 1]) hull() for (r = [6.5, 14])
     translate([s * r, 0, -eps]) cylinder(d = 2.2, h = through + 2 * eps);
@@ -108,7 +127,7 @@ module base() {
 
 yoke_x0 = -shaft_x - ear_span / 2 - 1.5;
 yoke_x1 = 20;
-yoke_y0 = -17;
+yoke_y0 = post_y0;
 yoke_y1 = arm_y - 1.5;
 
 module yoke() {  // origin: on the pan shaft's line, z = 0 at the floor's underside
@@ -124,10 +143,16 @@ module yoke() {  // origin: on the pan shaft's line, z = 0 at the floor's unders
           translate([x[0], wall_front - wall_t - 8, yoke_t - eps]) cube([x[1] - x[0], 8, eps]);
         }
       }
+      // rear post: carries the far end of the bracket on a bolt
+      translate([0, post_y1, 0]) rotate([90, 0, 0]) linear_extrude(post_t) hull() {
+        translate([-13, yoke_t - eps]) square([26, eps]);
+        translate([0, axis_z]) circle(d = 13);
+      }
     }
     horn_cuts(yoke_t);
     for (s = [-1, 1]) translate([-shaft_x + s * hole_sp / 2, wall_front + eps, axis_z])
       rotate([90, 0, 0]) cylinder(d = pilot_d, h = wall_t + 9);
+    translate([0, post_y1 + eps, axis_z]) rotate([90, 0, 0]) cylinder(d = pivot_hole_d, h = post_t + 2 * eps);
   }
 }
 
@@ -139,17 +164,27 @@ module bracket() {  // origin: on the tilt shaft's line, at the yoke's y = 0
         for (s = [-1, 1]) translate([s * (horn_len - horn_tip_d) / 2, 0]) circle(d = 9);
         translate([-shelf_w / 2, 12]) square([shelf_w, shelf_h + shelf_t - 12]);
       }
-      translate([-shelf_w / 2, arm_y + arm_t - shelf_len, shelf_h]) cube([shelf_w, shelf_len, shelf_t]);
-      // fillet under the shelf where it meets the plate
+      translate([-shelf_w / 2, rear_y0, shelf_h]) cube([shelf_w, shelf_len, shelf_t]);
+      // rear arm: hangs behind the yoke's post
+      translate([0, rear_y1, 0]) rotate([90, 0, 0]) linear_extrude(rear_arm_t) hull() {
+        circle(d = 13);
+        translate([-shelf_w / 2, 12]) square([shelf_w, shelf_h + shelf_t - 12]);
+      }
+      // fillets under the shelf where it meets each arm
       translate([-shelf_w / 2, arm_y, shelf_h]) rotate([0, 90, 0]) linear_extrude(shelf_w)
         polygon([[0, 0], [5, 0], [0, -5]]);
+      translate([-shelf_w / 2, rear_y1, shelf_h]) rotate([0, 90, 0]) linear_extrude(shelf_w)
+        polygon([[0, 0], [5, 0], [0, 5]]);
     }
-    // fin recess in the back face, arms level: nothing hangs below to hit the pan servo
-    translate([0, arm_y, 0]) rotate([-90, 0, 0]) horn_cuts(arm_t);
+    // fin recess in the front arm's back face, arms level: nothing hangs below to hit
+    // the pan servo. The bracket prints shelf-down, so the recess's upper wall is sloped.
+    translate([0, arm_y, 0]) rotate([-90, 0, 0]) horn_cuts(arm_t, horn_t);
+    translate([0, rear_y1 + eps, 0]) rotate([90, 0, 0]) cylinder(d = pivot_thread_d, h = rear_arm_t + 2 * eps);
     // shelf: slots for zip ties or a strap, and two screw holes
-    for (sx = [-1, 1], y = [-8, 6]) hull() for (dy = [0, 6])
-      translate([sx * 11, y - dy, shelf_h - eps]) cylinder(d = 3, h = shelf_t + 2 * eps);
-    for (y = [-10, 4]) translate([0, y, shelf_h - eps]) cylinder(d = 3.4, h = shelf_t + 2 * eps);
+    yc = (arm_y + arm_t + rear_y0) / 2;
+    for (sx = [-1, 1], y = [-12, 6]) hull() for (dy = [0, 6])
+      translate([sx * 11, yc + y + dy, shelf_h - eps]) cylinder(d = 3, h = shelf_t + 2 * eps);
+    for (y = [-9, 9]) translate([0, yc + y, shelf_h - eps]) cylinder(d = 3.4, h = shelf_t + 2 * eps);
   }
 }
 
@@ -200,12 +235,12 @@ if (part == "assembly") {
 } else if (part == "yoke") {
   yoke();
 } else if (part == "bracket") {
-  translate([0, 0, arm_y + arm_t]) rotate([-90, 0, 0]) bracket();
+  translate([0, 0, shelf_h + shelf_t]) rotate([180, 0, 0]) bracket();
 } else if (part == "coupon") {
   coupon();
 } else if (part == "plate") {
   base();
   translate([58, 0, 0]) yoke();
-  translate([0, 52, arm_y + arm_t]) rotate([-90, 0, 0]) bracket();
-  translate([62, 40, 0]) coupon();
+  translate([0, 58, shelf_h + shelf_t]) rotate([180, 0, 0]) bracket();
+  translate([66, 44, 0]) coupon();
 }
