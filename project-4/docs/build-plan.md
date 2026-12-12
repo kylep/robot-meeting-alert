@@ -192,3 +192,7 @@ the speaker tab holes, available screws and basket clearance against the posts.
   - A strip of tape over each of the four crown-clip notches in the baffle flange (~16 mm2 each).
   - Hot glue in the harness pass once the wires are in.
   Fit: push down on the ring, lift the crown off (~13 mm to clear the clips), lift the baffle out.
+- Crown release key (optional): a flat-printed U that slips over the crown, 4 prongs into the crown
+  windows (2 per side, 70 mm apart); squeeze to push all 4 clip teeth in, lift to take the crown off
+  one-handed. Works with the crown as printed; when the back panel is next reprinted (USB-C/switch
+  measured) add two hooks on its outer face to hang the key on.
