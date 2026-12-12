@@ -7,7 +7,7 @@ Software is out of scope for now. Numbers marked ~ are estimates; measure before
 
 | Module | Holds | Size (~) | Joint to the module above |
 |---|---|---|---|
-| Speaker block | speaker (cone up) on the mount plate, base board and amp beside it, front panel (LED, PTT button, amp knob), back panel (USB-C in, power switch), feet | 115 x 115 x ~90 mm, walls taper in | **twist-lock (bayonet)**: 3 lugs, ~25 deg twist, a flexible tongue clicks into a notch; press the tongue to unlock |
+| Speaker block | speaker (cone up) on the mount plate, base board and amp beside it, front panel (LED, PTT button, amp knob), back panel (USB-C in, power switch), feet | 115 x 115 x ~90 mm, walls taper in | **straight keyed slide-down** (Kyle, 2026-12-12: header pins can't twist): two guide posts (8 and 6 mm) enter sockets before the 1x13 header mates; hooks on the stage above catch under the deck |
 | Servo block | pan servo fixed in the block; ~70 mm printed turntable that carries the weight; on it a U-cradle with the tilt servo on one arm and a free pivot on the other; cable channel + guides | ~80 dia x ~55 mm + cradle arms | head **slides onto a keyed plate between the pivots** and a spring tab clicks |
 | Head | screen, radar, camera cartridge, 3 mics, Pico on the head board, optional radio | ~150 w (incl. mic ears) x 112 h x 48 d | **front carrier** holds all parts; **rear shell** comes off with 4 clips |
 
@@ -131,6 +131,35 @@ square; Kyle measured ~60).
 - Checked: the speaker stand-in with a worst-case 78.5 mm basket, shifted 0.55 mm in its slots,
   doesn't touch the plate or posts.
 
+## 7b. Speaker block (designed 2026-12-12, Claude + astra, 11 review rounds + one Fable round)
+
+Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` (fit test),
+`print/speaker_block_smalls.scad` (small parts on one plate), STLs in `print/stl/speaker-block/`.
+3D viewer: https://claude.ai/artifact/E3kDfvtvarVHSZGYBa55Kv (private).
+
+- **Tray** 126 x 137 x 61.7 with Kyle's flat 15 mm ring (156 x 167 overall). The white plate drops
+  into a floor recess; two flat-printed plate clips hang on wall rails and snap over its ledges.
+- **Front panel** (slides down rails): volume knob through a +-1.2 mm slot, amp hangs on the pot nut
+  and sits on a glued amp shelf; push-to-talk cap + low-profile switch + backer; status LED in a tube.
+- **Back panel** (slides down rails): USB-C breakout (MECCANIXITY, size unknown: plug window + a ledge
+  to glue it to) and the slide switch slot. Reprints in ~15 min once the parts are measured.
+- **Perfboard** 47 x 28 in guides on the left wall: 5 V bus, caps, 10k/1k/10 nF divider, and a keyed
+  1x14 harness plug (pin 4 = key) with a printed shroud.
+- **Baffle**: funnel from the speaker to the crown; its sleeve drops round the frame's chamfered-square
+  edge (78 across, corners 47) with 1.9 mm clearance. Located by 8 tabs; keepers hold the clips.
+- **Crown**: grille band + corner deck vents + flat deck with the 1x13 header (drops in from the top,
+  held by its own solder joints) and two guide sockets (8 and 6 mm) for the stage above. Four corner
+  pins locate it on the baffle; four crown clips (living in the tray) give a ~40 N detent: push down
+  on the ring and lift firmly to take it off.
+- Header pins (from above, controls nearest you, pin 1 on the left): 1 GP6 audio PWM, 2 audio return,
+  3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
+- Print, black PLA nozzle 2: coupon 59 min / 17 g first, then tray 3 h 05 / 118 g, crown 2 h 23 / 56 g,
+  baffle 1 h 20 / 43 g, small parts 54 min / 25 g.
+- Service order: crown off (ring + firm lift), baffle out (~30 mm, unplug the harness at the board),
+  then panels, crown clips, perfboard, plate clips, plate (push up through the floor hole).
+- Accepted limits: the crown clip can tip ~1 deg (weaker detent, still holds); the sleeve leaks until
+  foam is fitted (section 11); the PTT backer is glued; drawn wires are schematic.
+
 ## 8. Draft of the rest (review only)
 
 White tapered speaker shell with a black grille band; black rotating collar on the servo block;
@@ -154,3 +183,12 @@ mock-up. 6. Harness, full-travel test. 7. Speaker shell, servo shell. 8. Head sh
 Before every print: an adversarial review of geometry, clearances, assembly order, service
 access and printability, then Kyle's visual approval. Before the first plate print, confirm
 the speaker tab holes, available screws and basket clearance against the posts.
+
+## 11. Later (not needed to build; Kyle is holding spending, 2026-12-12)
+- Seal the speaker block's front from its back chamber (better bass; it works without):
+  - Soft self-stick foam (open or closed cell, ~3 mm thick, 3-4 mm wide) stuck round the INSIDE
+    wall of the baffle's bottom sleeve, so it closes the gap to the speaker frame's edge. The gap is
+    ~1.6 mm (up to ~3.6 at the corners if the ears are small), so 3 mm foam, not 2.
+  - A strip of tape over each of the four crown-clip notches in the baffle flange (~16 mm2 each).
+  - Hot glue in the harness pass once the wires are in.
+  Fit: push down on the ring, lift the crown off (~13 mm to clear the clips), lift the baffle out.
