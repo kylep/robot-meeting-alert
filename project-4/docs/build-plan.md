@@ -112,20 +112,24 @@ outputs: never to ground). Audio wires away from servo power.
 
 ## 7. First print: speaker mount plate
 
-Speaker (Adafruit 1314, datasheet YF3-170201): 78 mm frame, 25 mm deep overall, magnet 32 mm
-across, 50 g, four **5 x 4 mm slotted holes** on a 60 mm square.
+Speaker (Adafruit 1314, datasheet YF3-170201, +-0.5 mm): 78 mm frame, 25 mm deep overall,
+magnet 32 mm across, 50 g, four **5 x 4 mm slotted holes on an 84 mm circle** (a 59.4 mm
+square; Kyle measured ~60).
 - 110 x 110 x 4 mm plate, 8 mm corner radius, white PLA, flat side down, no supports.
-- 4 posts on the 60 x 60 mm square, OD 9 mm, root fillets, **30 mm tall** (5 mm under the magnet;
-  Kyle: "like 3cm or something might be best").
-- **No screws**: each post ends in a 3.4 mm peg, 3 mm tall, that goes through a speaker slot;
-  a dab of hot glue on each peg holds it and peels off for repairs. (A `fix = "screw"` option
-  swaps the pegs for 2.2 mm pilot holes if small screws turn up.)
-- 2 clip recesses on opposite edges (16 x 4 x 1.5 mm, with a 13 x 2.5 mm slot through) for the
-  speaker block's floor hooks.
-- Underside: 4 pockets 12 mm dia x 1 mm for rubber/felt feet, 10 mm in from the edges; a wire
-  notch at the back edge.
-- With 30 mm posts there's no room under the speaker, so the base board and amp sit beside it;
-  the speaker block may grow to ~125 mm square. Settled when the block is designed.
+- 4 posts, OD 8 mm, **30 mm tall** (5 mm under the magnet; Kyle: "like 3cm"), root fillets,
+  set 2.5 mm outward of the holes so they clear the 39 mm basket rim even with the speaker
+  shifted in its slots.
+- **No screws**: a 2.8 mm peg, 4 mm tall, on each post goes through a slot; a hot-glue blob
+  wider than the slot holds it, keyed by a V-groove in the peg; peels off for repairs.
+  (`fix = "screw"` swaps the pegs for 2.2 mm pilot holes.)
+- The leads leave sideways between the posts, above the plate.
+- Two open ledges on opposite edges (20 x 3 x 2 mm) for latches in the speaker block. The
+  ledge face is only 2 mm above the plate's underside, so those latch arms must hang down from
+  a root high on the block's wall.
+- Feet go on the speaker block, not the plate. The base board and amp sit beside the speaker;
+  the block may grow to ~125 mm square.
+- Checked: the speaker stand-in with a worst-case 78.5 mm basket, shifted 0.55 mm in its slots,
+  doesn't touch the plate or posts.
 
 ## 8. Draft of the rest (review only)
 
