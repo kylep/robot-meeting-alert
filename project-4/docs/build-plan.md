@@ -7,7 +7,7 @@ Software is out of scope for now. Numbers marked ~ are estimates; measure before
 
 | Module | Holds | Size (~) | Joint to the module above |
 |---|---|---|---|
-| Speaker block | speaker (cone up) on the mount plate, electronics tray under the speaker (base board, amp), front panel (LED, PTT button, amp knob), back panel (USB-C in, power switch), feet | 115 x 115 x ~90 mm, walls taper in | **twist-lock (bayonet)**: 3 lugs, ~25 deg twist, a flexible tongue clicks into a notch; press the tongue to unlock |
+| Speaker block | speaker (cone up) on the mount plate, base board and amp beside it, front panel (LED, PTT button, amp knob), back panel (USB-C in, power switch), feet | 115 x 115 x ~90 mm, walls taper in | **twist-lock (bayonet)**: 3 lugs, ~25 deg twist, a flexible tongue clicks into a notch; press the tongue to unlock |
 | Servo block | pan servo fixed in the block; ~70 mm printed turntable that carries the weight; on it a U-cradle with the tilt servo on one arm and a free pivot on the other; cable channel + guides | ~80 dia x ~55 mm + cradle arms | head **slides onto a keyed plate between the pivots** and a spring tab clicks |
 | Head | screen, radar, camera cartridge, 3 mics, Pico on the head board, optional radio | ~150 w (incl. mic ears) x 112 h x 48 d | **front carrier** holds all parts; **rear shell** comes off with 4 clips |
 
@@ -41,34 +41,39 @@ Head ~160-180 g (screen ~50, camera 15, Pico 4, radar 5, mics 6, board/headers/w
 
 ## 4. Power
 
-- **Power budget**: allow ~3.5 A for everything at its peak at once (camera charging ~0.5,
-  amp ~0.8, two servos moving ~1.6, screen ~0.12, radar ~0.2, Pico + mics ~0.15, margin).
-  Typical draw is far lower (~0.6-0.8 A). **Measure the worst case on a wall USB-C charger with
-  a USB meter first**, and check what the laptop port advertises; only then try laptop-only:
-  a USB-C breakout in the back of the speaker block with 5.1 kOhm CC resistors lets a laptop
-  port offer more than 0.5 A, but only up to what that port advertises (it doesn't guarantee
-  3 A). Data D+/D- go up the neck as a twisted pair to the Pico (cut micro-USB plug). If the
-  measured worst case exceeds the port or 5 V sags below ~4.7 V, switch to plan B: laptop USB
-  for the Pico (power + data) only, plus a regulated **5 V 4-5 A supply** (fused at the base)
-  for servos, amp, screen, radar and camera; grounds joined at the base, positive rails kept
-  separate, no backfeed.
-- **Rear switch**: the ordered slide switch is rated 0.5 A, so it must not carry the robot's
-  current. Two ways: (A) a **5 A DC-rated** switch in the 5 V line (double-pole if it must cut
-  two supplies), or
-  (B) keep the slide switch as a low-current control for a rated high-side switch (e.g. a
-  P-MOSFET load-switch module). OFF must cut laptop VBUS and any external supply; check
-  neither rail stays powered through the signal wires.
+Kyle's answers (2026-12-12): "i want it plugged into a wall usb port once we're done, it'll
+talk to the laptop over wifi. I'd like to have one port". So:
+
+- **One input**: a USB-C breakout on the back of the speaker block (with 5.1 kOhm CC
+  resistors, or a USB-C charger won't turn on), fed by a **5 V 3 A wall charger**. The
+  Raspberry Pi 15 W USB-C supply (5.1 V, 3 A, no PD negotiation needed) is a good fit.
+- **One 5 V bus feeds everything**: Pico, camera, screen, radar, amp, servos. The Pico takes it
+  on **VSYS through a Schottky diode** (1N5819 or similar), so plugging the Pico's own USB into
+  the laptop for flashing can't fight the bus. The camera gets 5 V/GND from the bus through the
+  USB-C plug glued in its channel. The laptop link is Wi-Fi (the Pico 2 W and the camera both
+  have it); no USB data goes up the neck.
+- **Budget**: ~0.6-0.8 A typical; a worst case with everything at once is ~3.5 A, which no
+  single 3 A port covers, but real peaks (servo starts, loud speech) are brief and the bulk
+  caps smooth them. Measure with a USB meter on the wall charger: if 5 V sags below ~4.75 V
+  under load, add a bigger supply.
+- **Switch** (Kyle: "cant the one i sent you work?"): it's rated 0.5 A and the robot draws
+  ~0.7 A on average, so it's over its rating. It will probably work, but it's the weak spot:
+  its contacts can warm up and drop voltage. Plan: fit it, then measure the voltage across
+  the switch at full load. Under ~0.1 V and not warm: keep it. Otherwise swap in a 3-6 A
+  mini rocker (KCD1 type, about a dollar). (astra's view: go straight to a 5 A switch.)
+- **Camera** (Kyle: "gracefully shut down ... and boot up when it's receiving power"): the
+  Timer Camera X stays on from its battery only while its firmware holds BAT_HOLD (GPIO33)
+  high; with external power it's always on. So the camera firmware releases the battery hold:
+  it turns off as soon as the switch cuts power and boots when power returns. A graceful
+  few-second wind-down would need a way to sense the power loss, which the board doesn't
+  document; not needed, since it has nothing to save. Test on the real camera.
 - Bulk caps: 1000 uF near the servo supply, 470 uF near the amp, 100 nF ceramics locally.
-  On laptop-only power, that much capacitance can trip the port's over-current protection at
-  switch-on: add a soft-start (slew-rate-limited) load switch, or keep bulk caps small until
-  plan B's supply exists.
-- The camera has its own battery: the switch stops it charging but doesn't turn it off.
 
 ## 5. Boards and wiring
 
 | Board | Where | Carries |
 |---|---|---|
-| Base board (perfboard) | speaker block, tray under the speaker | USB-C in, switch, 5 V bus + caps, speaker divider (10k/1k/10 nF) + amp, LED (330 R), PTT button, optional beeper |
+| Base board (perfboard) | speaker block, beside the speaker | USB-C in, switch, 5 V bus + caps, speaker divider (10k/1k/10 nF) + amp, LED (330 R), PTT button, optional beeper |
 | Servo breakout | servo block | two servo plugs, local 470 uF, harness pass-through |
 | Head board (perfboard) | behind the screen | Pico in female headers; sockets for screen (1x14), radar (1x4), 3 mics (1x6 each), radio (1x3); 3.3 V rail for mics only |
 
@@ -81,18 +86,17 @@ firmware's pins.hpp (backlight GP17, SCK GP18, MOSI GP19, RS/DC GP20, RST GP21, 
 confirm before soldering. Pan GP26, tilt GP27.
 
 **Neck harness**: flexible stranded wire (silicone-insulated), keyed current-rated plugs at
-both seams, the USB data pair kept twisted, heavier wire for power, and enough slack to reach
+both seams, heavier wire for power, and enough slack to reach
 and unplug each plug when taking a module off.
 
 | Conductors | Base -> servo block | Servo block -> head |
 |---|---|---|
-| USB VBUS, GND, D+, D- | 4 | 4 |
-| Peripheral 5 V and GND | 2 | 2 |
+| 5 V and GND for the head | 2 | 2 |
 | Servo 5 V and GND | 2 | - |
 | Speaker PWM and return | 2 | 2 |
 | PTT, LED, beeper | 3 | 3 |
 | Pan and tilt signals (from the Pico in the head) | - | 2 |
-| **Total** | **13** | **13** |
+| **Total** | **9** | **9** |
 
 **Cable path**: a ~16 x 12 mm passage beside the pan axis; a relaxed service loop around the
 pan drive; up the free (pivot) side of the tilt cradle with a second small loop; clamps at
@@ -108,15 +112,20 @@ outputs: never to ground). Audio wires away from servo power.
 
 ## 7. First print: speaker mount plate
 
+Speaker (Adafruit 1314, datasheet YF3-170201): 78 mm frame, 25 mm deep overall, magnet 32 mm
+across, 50 g, four **5 x 4 mm slotted holes** on a 60 mm square.
 - 110 x 110 x 4 mm plate, 8 mm corner radius, white PLA, flat side down, no supports.
-- 4 posts on a 60 x 60 mm square, OD 9 mm, with root gussets. **Height 60 mm** (Kyle: "6cm
-  up"), leaving ~34 mm under the magnet for the electronics tray. A 2.6 mm hole 12 mm deep at
-  each post top: an M3 screw self-taps through the speaker tab, or glue.
-- 2 clip recesses on opposite edges (16 long x 4 wide x 1.5 deep ledge, with a 13 x 2.5 mm
-  slot through) for the speaker block's floor hooks.
+- 4 posts on the 60 x 60 mm square, OD 9 mm, root fillets, **30 mm tall** (5 mm under the magnet;
+  Kyle: "like 3cm or something might be best").
+- **No screws**: each post ends in a 3.4 mm peg, 3 mm tall, that goes through a speaker slot;
+  a dab of hot glue on each peg holds it and peels off for repairs. (A `fix = "screw"` option
+  swaps the pegs for 2.2 mm pilot holes if small screws turn up.)
+- 2 clip recesses on opposite edges (16 x 4 x 1.5 mm, with a 13 x 2.5 mm slot through) for the
+  speaker block's floor hooks.
 - Underside: 4 pockets 12 mm dia x 1 mm for rubber/felt feet, 10 mm in from the edges; a wire
   notch at the back edge.
-- 4 perimeters, ~20 % infill, 0.2 mm layers.
+- With 30 mm posts there's no room under the speaker, so the base board and amp sit beside it;
+  the speaker block may grow to ~125 mm square. Settled when the block is designed.
 
 ## 8. Draft of the rest (review only)
 
@@ -125,12 +134,12 @@ slim black tilt arms with white pivot caps; head with a black inset face in a wh
 rim; white mic pods with black holes; black camera cartridge; white rear shell. Colour split by
 part, so prints stay single-colour.
 
-## 9. Questions for Kyle
-1. Post height: 60 mm (room for electronics under the speaker) or ~30 mm (shorter robot)?
-2. Is a second 5 V power cable acceptable if the laptop port can't supply the full load?
-3. Switch: a 5 A DC switch (A), or the slide switch driving a load switch (B)?
-4. Must the rear switch also shut the camera down (it has its own battery)?
-5. Screws on hand for the speaker tabs (M3? length?) and the tab hole size.
+## 9. Answered (2026-12-12)
+1. Posts: ~30 mm ("its 6cm on the horizontal plane, between each hole").
+2. Power: one wall USB port, Wi-Fi to the laptop, one input feeding the Pico and camera.
+3. Switch: try the 0.5 A slide switch and measure; swap if it warms or drops voltage.
+4. Camera: turns off with the power (firmware releases the battery hold).
+5. Screws: none on hand; pegs + hot glue.
 
 ## 10. Build order
 1. Speaker plate. 2. Fit coupon (bayonet + snap + camera rail). 3. Base board + power test
