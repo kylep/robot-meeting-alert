@@ -192,7 +192,18 @@ the speaker tab holes, available screws and basket clearance against the posts.
   - A strip of tape over each of the four crown-clip notches in the baffle flange (~16 mm2 each).
   - Hot glue in the harness pass once the wires are in.
   Fit: push down on the ring, lift the crown off (~13 mm to clear the clips), lift the baffle out.
-- Crown release key (optional): a flat-printed U that slips over the crown, 4 prongs into the crown
-  windows (2 per side, 70 mm apart); squeeze to push all 4 clip teeth in, lift to take the crown off
-  one-handed. Works with the crown as printed; when the back panel is next reprinted (USB-C/switch
-  measured) add two hooks on its outer face to hang the key on.
+- Crown release key (optional, postponed by Kyle 2026-12-12). Specs, from print/speaker_block.scad:
+  - What it's for: take the crown off one-handed without the ~40 N firm lift.
+  - Shape: a flat U printed flat (arms flex like a ruler, so no layer-line breaks). The arms reach
+    down the crown's +-x sides; the back of the U is a finger grip across the deck.
+  - Crown outer width 126 mm (x), depth 137 mm (y), deck top z 82. Arms' inner faces ~126.6 apart
+    (0.3 clear each side); a stop under the grip sets the prong height.
+  - Crown windows (`cwin_z`, `cc_y`): 2 per side at y = -35 and +35 (70 apart), z 72.5-77.0, each
+    12.6 wide (y) and 4.5 tall, through the 2.5 mm wall.
+  - Clip teeth: 2.2 deep into the window, 45 deg faces, tooth face 0.3 below the crown's outer surface.
+    Prongs ~10 x 3 (y x z), long enough to push the teeth 2.3-2.5 mm in (prong ~2.8 long), centred at
+    z ~74.7.
+  - Squeeze force ~5 N per tooth, ~10 N per arm; lifting the key then lifts the crown on its prongs.
+  - Storage: two small hooks on the outer face of the back panel, added when that panel is reprinted
+    for the measured USB-C board and switch.
+  - Before printing: astra review + Kyle's look, as for every design.
