@@ -121,6 +121,33 @@ empty: **i4, j4, i11, j11** (they switch off or reset the Pico).
 Power: everything runs from the USB charger through VBUS. Screen (~100 mA) +
 radar + Pico with Wi-Fi is well under 1 A; any 1 A+ phone charger is fine.
 
+### 2.2b Final build pin plan (2026-12-11)
+
+Kyle's final scope: a desk robot that front-ends a voice session on the laptop. No motors.
+Parts: speaker, 1-3 INMP441 mics, 2 servos, beeper, an LED, radar, screen. He rebuilt the
+board from scratch with wiring kept on the pin 1-20 side where possible. Rails: **left red
+= 3.3 V** (fed from pin 36, J5), **right red = 5 V** (VBUS, J1); blue rails from A3 and J3.
+
+| Pin | GPIO | Hole | Job | PWM timer | Status |
+|---|---|---|---|---|---|
+| 1, 2 | GP0, GP1 | A1, A2 | radar UART0 TX/RX | - | planned |
+| 4 | GP2 | A4 | mic SCK (all mics) | - | wired, mictest |
+| 5 | GP3 | A5 | mic WS (all mics) | - | wired, mictest |
+| 6 | GP4 | A6 | mic SD: mic 1 (L/R gnd) + mic 2 (L/R 3.3 V) | - | mic 1 wired |
+| 7 | GP5 | A7 | mic SD: mic 3 | - | planned |
+| 9 | GP6 | A9 | speaker: 10k to col 25 (amp L), 1k col 25 to col 28 (amp G), 10 nF across the 1k | 3 | wired, firmware |
+| 10 | GP7 | A10 | LED (330 R to ground), on the speaker's timer | 3 | planned |
+| 11 | GP8 | A11 | beeper transistor (optional: tones also play on the speaker) | 4 | planned |
+| 15 | GP11 | A15 | push-to-talk button to ground (internal pull-up) | - | wired, mictest |
+| 16, 17 | GP12, GP13 | A16, A17 | touch INT, RST | - | planned |
+| 19, 20 | GP14, GP15 | A19, A20 | touch I2C1 SDA, SCL | - | planned |
+| 22-29 | GP17-GP22 | I/J side | screen, as 2.2 | 0 | planned |
+| 31, 32 | GP26, GP27 | I/J side | servos | 5 | planned |
+
+Lessons from the bring-up: the INMP441 board's silver edge ring is ground (a solder smear
+from SCK to it shorted the clock); the mic needs ~1/4 s to wake after its clock starts and
+sends full-scale junk meanwhile, so mictest keeps it clocked all the time.
+
 ### 2.2 Placement
 - **Screen**: on 20 cm female-to-male jumpers so it can stand upright,
   propped against something, facing your chair.

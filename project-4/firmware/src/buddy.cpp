@@ -1379,7 +1379,7 @@ void init() {
   touch_scan();
 }
 
-// "!tone hz ms": a plain square-wave note on the speaker amp (GP28), for testing it.
+// "!tone hz ms": a plain square-wave note on the speaker amp (GP6), for testing it.
 uint16_t g_amp_hz = 0;
 uint32_t g_amp_until = 0;
 uint16_t amp_hz(uint32_t t) { return int32_t(t - g_amp_until) < 0 ? g_amp_hz : 0; }

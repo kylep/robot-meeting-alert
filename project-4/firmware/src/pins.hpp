@@ -7,11 +7,11 @@ namespace pins {
 // Radar: UART0
 constexpr unsigned kRadarTx = 0;  // pin 1, Pico TX -> radar RX
 constexpr unsigned kRadarRx = 1;  // pin 2, radar TX -> Pico RX
-// The PDM mic (GP6 clock / GP7 data) is wired but only mictest/ uses it so far.
+// GP6 is the speaker now; the mics move to GP2-GP5 (see docs/design.md, December 2026 plan).
 // GP2-GP5 are kept for the car's motors.
 constexpr unsigned kButton = 11;  // pin 15, push-to-talk: to ground when pressed
 constexpr unsigned kBuzzer = 8;   // pin 11 (keep GP9 unused: same PWM slice)
-constexpr unsigned kAmp = 28;     // pin 34, PWM sound -> 10k/1k divider -> PAM8403 L in
+constexpr unsigned kAmp = 6;      // pin 9, PWM sound -> 10k/1k divider -> PAM8403 L in (PWM timer 3)
 // Pan-tilt head: both servos on PWM slice 5
 constexpr unsigned kServoPan = 26;   // pin 31, bottom servo's signal
 constexpr unsigned kServoTilt = 27;  // pin 32, top servo's signal

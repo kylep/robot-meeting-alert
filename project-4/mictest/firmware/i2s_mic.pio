@@ -1,0 +1,39 @@
+; I2S mic reader (INMP441): drives SCK and WS (side-set, SCK = bit 0, WS = bit 1, on
+; consecutive pins) and reads SD once per SCK, on the rising edge.
+; Two PIO cycles per SCK (low, then high), 64 SCKs per frame: WS low for 32 (left),
+; high for 32 (right). The mic sends its 24-bit word MSB first, one SCK after WS changes,
+; so each pushed 32-bit word is [1 gap bit][24 data bits][7 idle bits].
+; With L/R tied to ground the mic talks in the left (first) word and lets go of SD in
+; the right one.
+
+.program i2s_mic
+.side_set 2
+.wrap_target
+    set x, 30          side 0b00   ; slot 0, SCK low, WS low (left word)
+left_bit:
+    in pins, 1         side 0b01   ; SCK rising: read
+    jmp x-- left_bit       side 0b00   ; next slot, SCK low
+    in pins, 1         side 0b01   ; slot 31
+    set x, 30          side 0b10   ; slot 32, WS high (right word)
+right_bit:
+    in pins, 1         side 0b11
+    jmp x-- right_bit      side 0b10
+    in pins, 1         side 0b11   ; slot 63
+.wrap
+
+% c-sdk {
+static inline void i2s_mic_program_init(PIO pio, uint sm, uint offset, uint sck_pin, uint sd_pin, float clkdiv) {
+    pio_sm_config c = i2s_mic_program_get_default_config(offset);
+    sm_config_set_sideset_pins(&c, sck_pin);        // SCK, and WS on the next pin
+    sm_config_set_in_pins(&c, sd_pin);
+    sm_config_set_in_shift(&c, false, true, 32);    // first bit ends up in the MSB, push every 32
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, clkdiv);
+    pio_gpio_init(pio, sck_pin);
+    pio_gpio_init(pio, sck_pin + 1);
+    pio_gpio_init(pio, sd_pin);
+    pio_sm_set_consecutive_pindirs(pio, sm, sck_pin, 2, true);
+    pio_sm_set_consecutive_pindirs(pio, sm, sd_pin, 1, false);
+    pio_sm_init(pio, sm, offset, &c);
+}
+%}

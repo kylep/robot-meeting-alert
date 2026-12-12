@@ -41,7 +41,7 @@ uint32_t now_ms() { return to_ms_since_boot(get_absolute_time()); }
 
 // ---------------------------------------------------------------- outputs
 
-// All sound now comes out of the speaker amp on GP28; the buzzer pin is held low.
+// All sound now comes out of the speaker amp on GP6; the buzzer pin is held low.
 //
 // GP28 runs PWM at ~586 kHz (wrap 255), far above hearing: the amp and the
 // speaker only follow its average, so the 0-255 level is the sound wave. A
