@@ -131,34 +131,51 @@ square; Kyle measured ~60).
 - Checked: the speaker stand-in with a worst-case 78.5 mm basket, shifted 0.55 mm in its slots,
   doesn't touch the plate or posts.
 
-## 7b. Speaker block (designed 2026-12-12, Claude + astra, 11 review rounds + one Fable round)
+## 7b. Speaker block (designed 2026-12-12, Claude + astra, 12 astra rounds + a 7-model review)
 
-Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` (fit test),
-`print/speaker_block_smalls.scad` (small parts on one plate), STLs in `print/stl/speaker-block/`.
-3D viewer: https://claude.ai/artifact/E3kDfvtvarVHSZGYBa55Kv (private).
+Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `print/coupon/`
+(fit test), `print/speaker_block_smalls.scad` (small parts on one plate), STLs in
+`print/stl/speaker-block/`. 3D viewer: https://claude.ai/artifact/E3kDfvtvarVHSZGYBa55Kv (private).
 
 - **Tray** 126 x 137 x 61.7 with Kyle's flat 15 mm ring (156 x 167 overall). The white plate drops
-  into a floor recess; two flat-printed plate clips hang on wall rails and snap over its ledges.
-- **Front panel** (slides down rails): volume knob through a +-1.2 mm slot, amp hangs on the pot nut
-  and sits on a glued amp shelf; push-to-talk cap + low-profile switch + backer; status LED in a tube.
-- **Back panel** (slides down rails): USB-C breakout (MECCANIXITY, size unknown: plug window + a ledge
-  to glue it to) and the slide switch slot. Reprints in ~15 min once the parts are measured.
-- **Perfboard** 47 x 28 in guides on the left wall: 5 V bus, caps, 10k/1k/10 nF divider, and a keyed
-  1x14 harness plug (pin 4 = key) with a printed shroud.
-- **Baffle**: funnel from the speaker to the crown; its sleeve drops round the frame's chamfered-square
-  edge (78 across, corners 47) with 1.9 mm clearance. Located by 8 tabs; keepers hold the clips.
-- **Crown**: grille band + corner deck vents + flat deck with the 1x13 header (drops in from the top,
-  held by its own solder joints) and two guide sockets (8 and 6 mm) for the stage above. Four corner
-  pins locate it on the baffle; four crown clips (living in the tray) give a ~40 N detent: push down
-  on the ring and lift firmly to take it off.
+  into a floor recess; two flat-printed plate clips hang on wall rails, flex as the plate passes and
+  snap over its ledges.
+- **Front panel** (slides down rails): volume knob through a slot that allows +-1 mm sideways and
+  +-1.2 mm up/down (pot axis measured ~5.7 mm from the amp board's edge), amp on the pot nut plus a
+  glued shelf, printed knob, push-to-talk cap + low-profile switch + glued backer, status LED in a
+  tube (glue it).
+- **Back panel** (slides down rails): USB-C breakout + slide switch, placeholders until the parts are
+  measured. On the reprint: make the window receptacle-sized with the board backed against the panel
+  so a cable tug doesn't load the glue.
+- **Perfboard** 47 x 28 in guides on the left wall (a dab of glue in each slot): 5 V bus, caps,
+  10k/1k/10 nF divider. Wires solder straight to it.
+- **Harness disconnect**: `plug_dock`, glued on the baffle flange at the back under the crown: a keyed
+  1x14 (pin 4 = key) lying flat. Lift the crown ~13 mm and unplug it in the open. Board-side wires
+  ~120 mm so the baffle can lift 30 mm and set aside.
+- **Baffle**: funnel from the speaker to the crown; its sleeve drops 2.5 mm round the frame's
+  chamfered-square edge (78 across, corners 47) with 2.1 mm clearance, relieved round the plate posts.
+- **Crown**: grille band + corner deck vents + flat deck with the 1x13 header (drops in from the top
+  onto a floor; a glued cap over its edges takes the pull-off load) and two blind guide sockets (8 and 6
+  mm posts, 16 deep). The stage above needs a 1.5 mm relief for the cap. Four corner pins locate the
+  crown on the baffle; four crown clips (living in the tray) give a ~25-30 N detent (beam estimate;
+  measure the coupon clip): push down on the ring and lift firmly to take it off.
 - Header pins (from above, controls nearest you, pin 1 on the left): 1 GP6 audio PWM, 2 audio return,
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
-- Print, black PLA nozzle 2: coupon 59 min / 17 g first, then tray 3 h 05 / 118 g, crown 2 h 23 / 56 g,
-  baffle 1 h 20 / 43 g, small parts 54 min / 25 g.
-- Service order: crown off (ring + firm lift), baffle out (~30 mm, unplug the harness at the board),
-  then panels, crown clips, perfboard, plate clips, plate (push up through the floor hole).
+  (This replaces the 9-conductor table in section 5: power and ground are doubled.)
+- Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (it includes a usable front panel), then tray
+  3 h 02 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 04 / 27 g.
+- Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
+  into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
+  dock glued on), crown.
+- Electrical notes from the review: switch the power off before unplugging the stage above (the open
+  header has 5 V next to GND); 1 k in series on the PTT line; a polyfuse after the switch later; the
+  bulk caps (1000 + 470 uF) cover only a few ms of a 3.5 A peak on a 3 A charger, so measure the bus
+  under servo + audio load and add capacitance or stagger servo moves if it sags; twist PWM with its
+  return. Flashing: plug the laptop into the Pico's own USB in the head (the back port is power only),
+  so the head must keep that port reachable.
 - Accepted limits: the crown clip can tip ~1 deg (weaker detent, still holds); the sleeve leaks until
-  foam is fitted (section 11); the PTT backer is glued; drawn wires are schematic.
+  foam is fitted (section 11); a stick through a 3 mm side slot could reach the cone; drawn wires are
+  schematic.
 
 ## 8. Draft of the rest (review only)
 
@@ -186,9 +203,8 @@ the speaker tab holes, available screws and basket clearance against the posts.
 
 ## 11. Later (not needed to build; Kyle is holding spending, 2026-12-12)
 - Seal the speaker block's front from its back chamber (better bass; it works without):
-  - Soft self-stick foam (open or closed cell, ~3 mm thick, 3-4 mm wide) stuck round the INSIDE
-    wall of the baffle's bottom sleeve, so it closes the gap to the speaker frame's edge. The gap is
-    ~1.6 mm (up to ~3.6 at the corners if the ears are small), so 3 mm foam, not 2.
+  - Soft self-stick foam (~3 mm thick, 2.5 mm wide) stuck round the INSIDE wall of the baffle's
+    bottom sleeve (2.5 mm tall), so it closes the ~2.1 mm gap to the speaker frame's edge.
   - A strip of tape over each of the four crown-clip notches in the baffle flange (~16 mm2 each).
   - Hot glue in the harness pass once the wires are in.
   Fit: push down on the ring, lift the crown off (~13 mm to clear the clips), lift the baffle out.

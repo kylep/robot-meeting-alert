@@ -28,7 +28,7 @@ ring = 15; ring_t = 3;             // Kyle: "a 1.5cm ring around it that's just 
 // ---------- plate + speaker (from speaker_base.scad, already printed) ----------
 floor_t = 3; recess = 1.5;
 zp = floor_t - recess;             // plate underside 1.5
-plate = 110; plate_cl = 0.3;
+plate = 110; plate_cl = 0.4;                  // the printed plate may have some elephant foot
 ledge_z = zp + 2;                  // the plate's latch ledge face
 flange_top = zp + 35;              // speaker frame flange top 36.5
 foam = 1.2;                        // compressed foam gasket on the speaker rim
@@ -36,15 +36,15 @@ foam = 1.2;                        // compressed foam gasket on the speaker rim
 // ---------- baffle ----------
 // Kyle measured (2026-12-12): the ring round the cone is 75.5 across and rises ~1 mm above the
 // 78 mm frame, so nothing may press on the frame top. The funnel ends in a sleeve that drops 2.5 mm
-// around the frame's outside edge with 1.2 mm clearance: a narrow slit instead of an open gap
-// (a 2 mm foam strip inside the sleeve seals it later, build-plan section 11).
+// around the frame edge with sleeve_cl clearance (relieved round the posts): a narrow slit, not an open gap
+// (a ~3 mm foam strip inside the sleeve seals it later, build-plan section 11).
 // Frame outline: Kyle measured 78 across the middle of a side and 45-47 mm from the centre to a
-// corner ear (2026-12-12). A rounded square that reaches 46.7 at the corners bounds the round body,
+// corner ear (2026-12-12); the photo shows straight sides and angled corners. A chamfered square reaching 47 bounds the body,
 // the ears and the shoulders between them, so the sleeve always seats; where the real frame is
 // smaller the gap is wider (foam later, build-plan section 11).
 frame_w = 78; frame_reach = 47;    // chamfered square: straight sides, corners cut at 47 from the centre
-sleeve_cl = 1.9;                    // > worst-case shift (~1.3) + frame tolerance
-throat_z = flange_top - 0.3;        // 36.2: 0.7 above the post tops (35.5); the plate can rise/rock ~0.5
+sleeve_cl = 2.1;                    // > worst-case shift (~1.3) + frame tolerance
+throat_z = flange_top - 2.5;        // 34.0: 2.5 down round the frame edge; relieved round the posts
 sleeve_top = flange_top + 1.2;      // 37.7: clears the ring (+1) with 0.2 spare
 top_open = 104; top_r = 26;        // funnel mouth at the flange
 fun_t = 2.4;
@@ -57,19 +57,20 @@ deck_t = 3; deck_top = 82;
 slot_w = 3; slot_pitch = 5.2; slot_z0 = crown_z + 2.3; slot_h = 12.5;
 // stage-above interface (astra's dock): asymmetric guides, 1x13 header, latch slots
 guides = [[-26, 22, 8.5], [26, 22, 6.5]];   // sockets for 8 and 6 mm guide posts
-guide_depth = 16;                  // >= 9 mm of guidance before the 6 mm of pin engagement
+guide_depth = 17.2;                // 16 usable (1.2 floor): >= 9 mm of guidance before 6 mm of pin engagement
 hdr_n = 13; hdr_y = 34; hdr_len = hdr_n * 2.54;
-hdr_face = deck_top - 0.8;         // female header top face, just below the deck
+hdr_face = deck_top;               // female header top face, flush with the deck (the cap sits on top)
 latch_slots = [[-32, -12], [32, -12]];
 
 // ---------- panels ----------
-pw = 52; pt = 2.4; pz0 = 5; pcl = 0.15;
+pw = 52; pt = 2.4; pz0 = 5; pcl = 0.25;
 win = 23;                          // window half-width; grooves reach 3.3 further
 p_out = D / 2 - 1;                 // panel outer face sits 1 mm inside the wall face
 rail_x0 = win; rail_x1 = win + 7;  // rail blocks behind the wall at each side of a window
 
 // front panel layout (x across the face, z height)
-knob = [-14, 21];                  // pot axis: assumed 6.5 above a 1.6 PCB, 5 from its left edge
+knob = [-14, 21];                  // pot axis: assumed 6.5 above a 1.6 PCB; ~5.7 from its left edge (photo)
+knob_edge = 5.7;
 btn = [16, 21];
 btn_bore = 6.5;                    // cap flange 1 + travel 0.6 + switch 3.2 + glue room
 led = [16, 42];
@@ -120,7 +121,7 @@ card_len = 47; card_h = 28; card_y = 35;   // cut a perfboard to 47 x 28 (caps, 
 module card_guides() {       // slots 1.5 deep at both ends; the board stands on the floor
   for (s = [-1, 1]) difference() {
     translate([-iw - eps, card_y + s * (card_len / 2 - 1.5) + (s > 0 ? 0 : -3), floor_t - eps]) cube([iw - 55.5 + eps, 3, card_h + 6]);
-    translate([-58.7, card_y + s * (card_len / 2 + 0.2) - (s > 0 ? 1.7 : 0), floor_t]) cube([1.95, 1.7, card_h + 7]);
+    translate([-58.6, card_y + s * (card_len / 2 + 0.2) - (s > 0 ? 1.7 : 0), floor_t]) cube([1.95, 1.7, card_h + 7]);
   }
 }
 module tray() {
@@ -134,8 +135,6 @@ module tray() {
     for (s = [-1, 1]) { panel_window(s); groove_in_wall(s); }
     // windows that lock the crown clips' bottom teeth (the clips stay with the tray)
     mirror_x() for (y = cc_y) translate([iw - eps, y - cc_hw - 0.2, win_z[0]]) cube([wall + 2 * eps, 2 * cc_hw + 0.4, win_z[1] - win_z[0]]);
-    // bumper pockets under the ring corners
-    for (x = [-1, 1], y = [-1, 1]) translate([x * (W / 2 + ring - 14), y * (D / 2 + ring - 14), -eps]) cylinder(d = 12.5, h = 1);
     // push the plate up from underneath
     translate([0, 0, -eps]) cylinder(d = 16, h = floor_t + 1);
   }
@@ -159,11 +158,11 @@ module clip_keepers() {   // the clip's lower part is held between the wall and 
                           // 0.25 play, so it can neither slide nor tip inward. A 3 mm 45 deg lead-in
                           // at the bottom pushes a leaning clip upright as the baffle goes down.
   mirror_x() for (y = cc_y) {
-    translate([52.5, y - cc_hw, cc_bot]) cube([2, 2 * cc_hw, split - cc_bot + eps]);
+    translate([51, y - cc_hw, cc_bot]) cube([3.5, 2 * cc_hw, split - cc_bot + eps]);
     hull() {
-      translate([52.5, y - cc_hw, cc_bot]) cube([58.7 - 3 - 52.5, 2 * cc_hw, eps]);
-      translate([52.5, y - cc_hw, cc_bot + 3]) cube([58.7 - 52.5, 2 * cc_hw, 48 - cc_bot - 3]);
-      translate([52.5, y - cc_hw, cc_bot]) cube([2, 2 * cc_hw, 48 - cc_bot + (58.7 - 54.5)]);
+      translate([52.5, y - cc_hw, cc_bot]) cube([58.6 - 3 - 52.5, 2 * cc_hw, eps]);
+      translate([52.5, y - cc_hw, cc_bot + 3]) cube([58.6 - 52.5, 2 * cc_hw, 48 - cc_bot - 3]);
+      translate([52.5, y - cc_hw, cc_bot]) cube([2, 2 * cc_hw, 48 - cc_bot + (58.6 - 54.5)]);
     }
   }
 }
@@ -178,10 +177,10 @@ module plate_clip_keepers() {
 // locating tabs: the flange drops 3 mm inside the tray walls so the baffle can't shift (+-0.2)
 module baffle_tabs() {
   for (s = [-1, 1]) {
-    translate([s > 0 ? iw - 0.15 - 2 : -iw + 0.15, 52 - 6, split - 3]) cube([2, 12, 3 + eps]);
-    translate([s > 0 ? iw - 0.15 - 2 : -iw + 0.15, -52 - 6, split - 3]) cube([2, 12, 3 + eps]);
-    translate([45 - 6, s > 0 ? id - 0.15 - 2 : -id + 0.15, split - 3]) cube([12, 2, 3 + eps]);
-    translate([-45 - 6, s > 0 ? id - 0.15 - 2 : -id + 0.15, split - 3]) cube([12, 2, 3 + eps]);
+    translate([s > 0 ? iw - 0.3 - 2 : -iw + 0.3, 52 - 6, split - 3]) cube([2, 12, 3 + eps]);
+    translate([s > 0 ? iw - 0.3 - 2 : -iw + 0.3, -52 - 6, split - 3]) cube([2, 12, 3 + eps]);
+    translate([45 - 6, s > 0 ? id - 0.3 - 2 : -id + 0.3, split - 3]) cube([12, 2, 3 + eps]);
+    translate([-45 - 6, s > 0 ? id - 0.3 - 2 : -id + 0.3, split - 3]) cube([12, 2, 3 + eps]);
   }
 }
 module baffle() {
@@ -199,6 +198,8 @@ module baffle() {
       translate([0, 0, split]) linear_extrude(eps) mouth2d(0);
       translate([0, 0, split + bfl_t + 1]) linear_extrude(eps) mouth2d(0);
     }
+    // reliefs round the four plate posts (post tops 35.5, r 4; plate can rise ~0.5)
+    for (x = [-1, 1], y = [-1, 1]) translate([x * (84 / sqrt(2) / 2 + 2.5 / sqrt(2)), y * (84 / sqrt(2) / 2 + 2.5 / sqrt(2)), throat_z - 1]) cylinder(r = 5.5, h = 36.4 - throat_z + 1);
     // notches the crown clips pass through
     mirror_x() for (y = cc_y) hull() {
       translate([57.4, y - cc_hw - 0.6, split + 0.5]) cube([W / 2 - 57.4 + 1, 2 * cc_hw + 1.2, bfl_t - 1]);
@@ -237,10 +238,10 @@ module crown() {
       translate([-hdr_len / 2 - 2, hdr_y - 3.4, hdr_face - 8.5 - 0.8]) cube([hdr_len + 4, 6.8, deck_top - (hdr_face - 8.5 - 0.8)]);
     }
     grille_cuts();
-    for (g = guides) translate([g[0], g[1], deck_top - guide_depth - 1]) cylinder(d = g[2], h = guide_depth + 2);
+    for (g = guides) translate([g[0], g[1], deck_top - guide_depth + 1.2]) cylinder(d = g[2], h = guide_depth);   // 1.2 floor
     // header: drops in from the top onto a 0.8 floor (plugging in pushes it onto the floor); the
-    // legs come out 2+ mm below for soldering. A thin bead of hot glue round the top keeps it in when
-    // the stage above is pulled off (peels for repairs).
+    // legs come out 2+ mm below for soldering. hdr_cap, glued on the deck over the header's edges,
+    // takes the pull when the stage above comes off. The stage above needs a 1.5 mm relief for it.
     translate([-hdr_len / 2 - 0.2, hdr_y - 1.375, hdr_face - 8.5]) cube([hdr_len + 0.4, 2.75, 8.5 + 2]);
     translate([-hdr_len / 2 + 0.3, hdr_y - 0.8, hdr_face - 8.5 - 1]) cube([hdr_len - 0.6, 1.6, 2]);   // leg slot
     // extra sound exits in the deck corners, outside the stage above's ~80 mm footprint
@@ -257,9 +258,9 @@ module plate_clip() {   // tooth: flat underside on the ledge, ramp on top so th
                         // top hook hangs on the wall rail; install by tilting it in before the plate
   rail_top = split - 2.4;
   translate([0, -pc_y, 0]) rotate([90, 0, 0]) mirror([0, 0, 1]) linear_extrude(2 * pc_y) polygon([
-    [52.9, ledge_z + 0.2], [57.1, ledge_z + 0.2], [57.1, 40 - 3.2], [57.25, 40 - 3.1], [57.25, rail_top], [60.2, rail_top],
+    [52.9, ledge_z + 0.1], [57.1, ledge_z + 0.1], [57.1, 40 - 3.2], [57.25, 40 - 3.1], [57.25, rail_top], [60.2, rail_top],
     [60.2, split - 0.2], [55.3, split - 0.2],
-    [55.3, ledge_z + 5.2], [52.9, ledge_z + 1.2]]);
+    [55.3, ledge_z + 5.1], [52.9, ledge_z + 1.1]]);
 }
 module crown_clip(y = 35) {   // a spring between two windows: the square bottom tooth sits in the tray
                               // window; the top tooth, 45 deg both ways, snaps 2.2 mm into the crown
@@ -289,8 +290,8 @@ module front_panel() {
     }
     // knob: 7.6 wide slot, +-1.2 mm of height play (the washer covers it). Thinned to 1.6 from
     // the INSIDE (the pot body sits in it): a recess on the outer face would face the bed.
-    hull() for (dz = [-1.2, 1.2]) translate([knob[0], y0 - 1, knob[1] + dz]) rotate([-90, 0, 0]) cylinder(d = 7.6, h = pt + 2);
-    translate([knob[0] - 7, y0 + 1.6, amp_pcb_z - 1.7]) cube([32, 2, knob[1] + 7 - amp_pcb_z + 1.7]);  // +-2 mm for the pot offset
+    hull() for (dx = [-1, 1], dz = [-1.2, 1.2]) translate([knob[0] + dx, y0 - 1, knob[1] + dz]) rotate([-90, 0, 0]) cylinder(d = 7.6, h = pt + 2);
+    translate([knob[0] - knob_edge - 2, y0 + 1.6, amp_pcb_z - 1.7]) cube([32, 2, knob[1] + 7 - amp_pcb_z + 1.7]);  // +-2 mm for the pot offset
     translate([led[0], y0 - 1, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.3, h = 20);
     translate([led[0], y0 + 8.4, led[1]]) rotate([-90, 0, 0]) cylinder(d = 6.0, h = 20);
     translate([btn[0], y0 - 1, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 6.0, h = pt + 2);
@@ -325,7 +326,7 @@ module amp_shelf() {
     translate([4, 4, 5]) cube([24, 20, 4]);    // open middle: solder joints and parts clear
   }
 }
-module shelf_in_place() { translate([knob[0] - 7, -p_out + pt, amp_pcb_z - 8]) amp_shelf(); }
+module shelf_in_place() { translate([knob[0] - knob_edge - 2, -p_out + pt, amp_pcb_z - 8]) amp_shelf(); }
 module backer_in_place() { translate([btn[0], -p_out + pt + 1.0 + 0.6 + 3.2, btn[1]]) rotate([-90, 0, 0]) btn_backer(); }
 module cap() { cylinder(d = 8.6, h = 1.0); cylinder(d = 5.4, h = 1.0 + pt + 1.8); }   // flange inside, 1.8 proud
 
@@ -339,11 +340,11 @@ module speaker_standin() {
   color("Goldenrod") translate([-24, -3, flange_top - 21]) cube([3, 6, 2]);  // solder tabs, low on the basket
 }
 module amp_standin() {
-  bx = knob[0] - 5;
+  bx = knob[0] - knob_edge;
   color("Green") translate([bx, -p_out + 1.6, amp_pcb_z]) cube([28, 20, 1.6]);
-  color("Teal") translate([knob[0] - 5, -p_out + 1.6, amp_pcb_z + 1.6]) cube([10, 9, 11]);
+  color("Teal") translate([knob[0] - 5.3, -p_out + 1.6, amp_pcb_z + 1.6]) cube([10.6, 9, 11]);
   color("Silver") translate([knob[0], -p_out - 15, knob[1]]) rotate([-90, 0, 0]) cylinder(d = 7, h = 17.4);
-  color("#333") translate([knob[0], -p_out - 16, knob[1]]) rotate([-90, 0, 0]) cylinder(d = 15, h = 12);  // knob
+  color("#333") translate([knob[0], -p_out - 14, knob[1]]) rotate([-90, 0, 0]) knob_part();
   color("Black") translate([bx + 10, -p_out + pt + 8, amp_pcb_z + 1.6]) cube([7, 5, 2]);
 }
 module button_standin() { color("#555") translate([btn[0] - 3, -p_out + pt + 1.0 + 0.6, btn[1] - 3]) cube([6, 3.2, 6]); }
@@ -352,16 +353,48 @@ module header_standin() { color("Black") translate([-hdr_len / 2, hdr_y - 1.25, 
 // harness plug on the perfboard: 1x14 male with pin 4 clipped off; the cable's 1x14 female has hole 4
 // plugged with a bit of plastic. An off-centre key blocks reversed AND shifted fits (a key at the end
 // would let a reversed plug slide one pitch over). Reversed would put servo 5 V on the audio lines.
-// Board positions 1-3 = header pins 1-3, position 4 = key (no pin), positions 5-14 = header pins 4-13.
-// shroud glued round the board's male header: the cable's female strip only fits dead-centre, so
-// with the key at pin 4 it can't go on reversed or shifted
-module plug_shroud() {
+// Harness disconnect: plug_dock is hot-glued on the baffle flange top at the back (position not critical).
+// Glue the male header into the dock too; unplug by the female's exposed 3 mm, not the wires; give the
+// board-side wires ~120 mm so the baffle lifts 30 mm and sets aside. It sits under the crown and holds a 1x14 male header lying flat, pins pointing inward (-y); pin 4 is clipped
+// off as the key and the cable's 1x14 female has hole 4 plugged. The dock's end walls only let the
+// female go on dead-centre, so it can't go on reversed or shifted. Board side: wires from the
+// perfboard come up through the baffle pass and solder to the male's tails. Crown side: the header
+// wires end in the female, with a slack loop in the crown cavity. Crown up 13 mm, unplug, done.
+// Positions 1-3 = header pins 1-3, position 4 = key, positions 5-14 = header pins 4-13.
+dock_x0 = 3; dock_y = 58;           // male body: x dock_x0..+35.56, y dock_y..+2.5, on the flange
+module plug_dock() {
+  L = 14 * 2.54;
   difference() {
-    translate([-1.2, -1.2, 0]) cube([14 * 2.54 + 0.4 + 2.4, 2.5 + 0.4 + 2.4, 9]);   // covers the pins fully
-    translate([0, 0, -1]) cube([14 * 2.54 + 0.4, 2.5 + 0.4, 11]);
+    union() {
+      translate([dock_x0 - 1.6, dock_y - 11.5, crown_z]) cube([L + 3.2, 15, 1.2]);                    // base
+      translate([dock_x0 - 1.6, dock_y + 2.5 + 0.15, crown_z]) cube([L + 3.2, 1.2, 1.2 + 2.6]);       // back wall
+      for (x = [dock_x0 - 1.6, dock_x0 + L + 0.4]) translate([x, dock_y - 11.5, crown_z]) cube([1.2, 15, 1.2 + 3.6]);  // end walls
+    }
+    translate([dock_x0 + 0.4, dock_y + 2.5, crown_z + 1.2]) cube([L - 0.8, 3, 10]);   // tails' wires out the back (wall only at the ends)
   }
 }
-module harness_plug() { color("Black") translate([-56.8, card_y - 17.8, card_h + floor_t - 5]) cube([8.5, 14 * 2.54, 2.5]); }
+module dock_male() { color("Black") translate([dock_x0, dock_y, crown_z + 1.2]) cube([14 * 2.54, 2.5, 2.5]); }
+module dock_female() { color("#202020") translate([dock_x0 + 0.1, dock_y - 6 - 8.5, crown_z + 1.2]) cube([14 * 2.54 - 0.2, 8.5, 2.5]); }
+// cap over the crown header: glued to the deck top; its 1.6 slot clears the socket row while its
+// edges hold the header's shoulders down
+module hdr_cap() {
+  difference() {
+    translate([-hdr_len / 2 - 3, hdr_y - 3.4, deck_top]) cube([hdr_len + 6, 6.8, 1.2]);
+    translate([-hdr_len / 2 + 0.3, hdr_y - 0.8, deck_top - 1]) cube([hdr_len - 0.6, 1.6, 4]);
+  }
+}
+// volume knob for the pot's bare knurled 6 mm shaft (press fit; the coupon has a test ring)
+knob_bore = 6.0;
+module knob_part() {
+  difference() {
+    union() {
+      cylinder(d = 16, h = 11);
+      for (a = [30 : 30 : 330]) rotate(a) translate([8, 0, 0]) cylinder(d = 1.6, h = 11, $fn = 12);
+      translate([7, -1, 0]) cube([3, 2, 11]);   // pointer fin
+    }
+    translate([0, 0, 2]) cylinder(d = knob_bore, h = 10);
+  }
+}
 module card_standin() { color("Peru") translate([-58.4, card_y - card_len / 2, floor_t]) cube([1.6, card_len, card_h]); }
 module usb_standin() { color("Silver") translate([-8 - 4.5, p_out - pt - 7, 18 - 1.6]) cube([9, 7, 3.2]); color("Green") translate([-8 - 7, p_out - pt - 13, 18 - 2.5]) cube([14, 7, 1.6]); }
 wire_only = "";   // set to a colour to export just those wires (for the 3D viewer)
@@ -372,7 +405,7 @@ module wire(pts, c, d = 1.6) { if (wire_only == "" || wire_only == c) color(c) f
 hdr_colors = ["Yellow", "#222", "Lime", "Blue", "Orange", "#222", "#222", "Red", "Red", "#222", "#222", "Red", "Red"];
 module wires() {
   pin_y = -p_out + pt + 18.5; pz = amp_pcb_z + 2.5;
-  bx = knob[0] - 5;   // amp pins from the left: R, G, L | +, - | L-, L+, R+, R-
+  bx = knob[0] - knob_edge;   // amp pins from the left: R, G, L | +, - | L-, L+, R+, R-
   pin = function(i) bx + [1.5, 4, 6.5, 11.5, 14, 18.5, 21, 23.5, 26][i];
   lane = -51;         // wires run along x = -51: inside the plate clip, outside the speaker basket
   // speaker tabs -> amp L+ / L- (twisted pair, never to ground)
@@ -392,20 +425,25 @@ module wires() {
   // the back panel lifts 57 mm to come out: these leads get a ~90 mm slack loop
   wire([[14, p_out - pt - 4, 16.5], [14, 47, 15], [20, 53, 30], [5, 54, 44], [-20, 53, 30], [lane, 42, 13], [-56.6, 40, 12]], "Red", 1.4);         // switch -> bus
   wire([[-7, p_out - pt - 13, 15], [-7, 46, 13], [18, 51.5, 28], [3, 52.5, 42], [-22, 51.5, 28], [lane + 1, 41, 11], [-56.6, 39, 10]], "#222", 1.4);
-  // harness: perfboard -> back-left corner -> baffle pass (seal) -> service loop -> header legs
-  for (i = [0 : hdr_n - 1]) let(x = -hdr_len / 2 + 1.27 + 2.54 * i, kp = i < 3 ? i : i + 1)
-    wire([[-48.2, card_y - 17.8 + 1.27 + kp * 2.54, card_h + floor_t - 3.75], [lane + 3 + (i % 4) * 1.6, card_y - 15 + i * 2.54, card_h + floor_t - 1], [lane + 1 + (i % 4) * 1.6, 30 + i * 1.5, 46], [lane + 2 + (i % 4) * 1.6, 44 + i * 0.6, 30 + (i % 3)], [-48 + i * 1.5, 53 + (i % 3) * 1.2, 48], [-36 + i * 2.4, 59, split + 1], [-36 + i * 2.4, 59, crown_z + 1.5], [-30 + i * 2, 50, 67], [x, 44, 67], [x, hdr_y, hdr_face - 8.5 - 3.6]],
+  // harness, board side: perfboard -> back-left corner -> baffle pass (sealed) -> dock male's tails
+  for (i = [0 : hdr_n - 1]) let(kp = i < 3 ? i : i + 1, tx = dock_x0 + 1.27 + kp * 2.54)
+    wire([[-56.6, card_y - 12 + i * 1.6, card_h + floor_t], [-50 + (i % 3) * 1.0, card_y - 12 + i * 1.6, 32.5], [-54.5 + (i % 3) * 1.0, 43 + i * 0.8, 33], [-54.5 + (i % 3) * 1.0, 45 + i * 0.7, 54], [-44 + i * 0.7, 55.5, 60],
+          [-36 + i * 2.4, 59, split + 1], [-36 + i * 2.4, 62.5 + (i % 2) * 0.9, crown_z + 2.5], [tx, 62.5 + (i % 2) * 0.9, crown_z + 2.5], [tx, dock_y + 2.6, crown_z + 2.45]],
+      hdr_colors[i], 0.9);
+  // crown side: header legs -> slack loop in the crown cavity -> dock female
+  for (i = [0 : hdr_n - 1]) let(x = -hdr_len / 2 + 1.27 + 2.54 * i, kp = i < 3 ? i : i + 1, fx = dock_x0 + 1.27 + kp * 2.54)
+    wire([[x, hdr_y, hdr_face - 8.5 - 3.6], [x, 41 + (i % 3), 69], [x * 0.6 - 10, 44 + (i % 3), 74], [fx - 2, 40 + (i % 2), 70], [fx, dock_y - 6 - 8.5 - 2, crown_z + 2.5], [fx, dock_y - 6 - 8.5, crown_z + 2.45]],
       hdr_colors[i], 0.9);
 }
 
 module assembly(ex = 0) {
   color("#262626") tray();
-  plate_standin(); speaker_standin(); card_standin(); harness_plug(); usb_standin();
+  plate_standin(); speaker_standin(); card_standin(); usb_standin();
   color("#3a3a3a") { mirror_x() plate_clip(); }
   translate([0, -ex, 0]) { color("#303030") front_panel(); amp_standin(); button_standin(); led_standin(); color("#3a3a3a") { shelf_in_place(); backer_in_place(); } color("#444") translate([btn[0], -p_out + pt + 1.0, btn[1]]) rotate([90, 0, 0]) cap(); }
   translate([0, ex, 0]) color("#303030") back_panel();
-  translate([0, 0, ex]) color("#1c1c1c", 0.9) baffle();
-  translate([0, 0, 2 * ex]) { color("#262626") crown(); header_standin(); }
+  translate([0, 0, ex]) { color("#1c1c1c", 0.9) baffle(); color("#3a3a3a") plug_dock(); dock_male(); dock_female(); }
+  translate([0, 0, 2 * ex]) { color("#262626") crown(); header_standin(); color("#3a3a3a") hdr_cap(); }
   color("#3a3a3a") mirror_x() for (y = cc_y) crown_clip(y);
   if (ex == 0) wires();
 }
@@ -415,7 +453,7 @@ module on_side_y(hw) { rotate([90, 0, 0]) translate([0, hw, 0]) children(); }   
 
 if (part == "assembly") assembly(explode);
 else if (part == "exploded") assembly(45);
-else if (part == "wires_view") { color("#262626", 0.35) tray(); plate_standin(); speaker_standin(); card_standin(); harness_plug(); usb_standin(); color("#3a3a3a") mirror_x() plate_clip(); color("#303030") front_panel(); amp_standin(); button_standin(); led_standin(); color("#303030") back_panel(); header_standin(); wires(); }
+else if (part == "wires_view") { color("#262626", 0.35) tray(); plate_standin(); speaker_standin(); card_standin(); usb_standin(); color("#3a3a3a") mirror_x() plate_clip(); color("#303030") front_panel(); amp_standin(); button_standin(); led_standin(); color("#303030") back_panel(); header_standin(); wires(); }
 else if (part == "section") difference() { assembly(0); translate([-10, -200, -20]) cube([300, 400, 200]); }
 else if (part == "tray") tray();
 else if (part == "baffle_print") translate([0, 0, split + bfl_t]) rotate([180, 0, 0]) baffle();
@@ -428,7 +466,13 @@ else if (part == "plate_clip_print") translate([0, 0, pc_y]) rotate([-90, 0, 0])
 else if (part == "crown_clip_print") translate([0, 0, cc_hw]) rotate([-90, 0, 0]) translate([0, -35, 0]) crown_clip(35);
 else if (part == "cap") cap();
 else if (part == "btn_backer") btn_backer();
-else if (part == "plug_shroud") plug_shroud();
+else if (part == "plug_dock") plug_dock();
+else if (part == "plug_dock_print") translate([0, 0, -crown_z]) plug_dock();
+else if (part == "hdr_cap") hdr_cap();
+else if (part == "hdr_cap_print") translate([0, -hdr_y, -deck_top]) hdr_cap();
+else if (part == "knob_print") knob_part();
+else if (part == "dockm") dock_male();
+else if (part == "dockf") dock_female();
 else if (part == "usb") usb_standin();
 else if (part == "amp_shelf") amp_shelf();
 else if (part == "shelf") shelf_in_place();
@@ -444,7 +488,7 @@ else if (part == "speaker") speaker_standin();
 else if (part == "plate") translate([0, 0, zp]) import("stl/speaker-base.stl");
 else if (part == "header") header_standin();
 else if (part == "card") card_standin();
-else if (part == "plug") harness_plug();
+
 else if (part == "ledb") led_standin();
 else if (part == "btnsw") button_standin();
 else if (part == "capin") translate([btn[0], -p_out + pt + 1.0, btn[1]]) rotate([90, 0, 0]) cap();
