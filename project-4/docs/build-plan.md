@@ -223,3 +223,13 @@ the speaker tab holes, available screws and basket clearance against the posts.
   - Storage: two small hooks on the outer face of the back panel, added when that panel is reprinted
     for the measured USB-C board and switch.
   - Before printing: astra review + Kyle's look, as for every design.
+
+## 12. Servo block and head: rough drafts (2026-12-12)
+Kyle: "i just wanna see how the whole thing vaguely fits together, we can clean it up from there."
+Drafts live outside the repo until tidied; the full-robot 3D view is the viewer link in 7b.
+- Servo block: a black dock plate (guide posts + male 1x13 into the deck, 4 pegs for Kyle's printed
+  pan-tilt turned so the tilt axis runs left-right, a small servo breakout card) and two black half-cones
+  that clip on and come off sideways without removing the head.
+- Head: black face carrier + white shell, 150 x 112 x 48, about 250 g (target 180), CG ~86 mm above the
+  tilt axis. **Do not print the head until Kyle has measured the radar, camera and mics.** Camera lens
+  (M5Stack drawing): d7, centred, 14 mm from the USB-C end.
