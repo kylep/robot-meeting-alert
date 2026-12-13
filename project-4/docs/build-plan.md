@@ -142,7 +142,8 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   snap over its ledges.
 - **Front panel** (slides down rails): volume knob through a slot that allows +-1 mm sideways and
   +-1.2 mm up/down (pot axis measured ~5.7 mm from the amp board's edge), amp on the pot nut plus a
-  glued shelf, printed knob, push-to-talk cap + low-profile switch + glued backer, status LED in a
+  glued shelf, printed knob, push-to-talk cap (white, the one from the fit test: Kyle likes the
+  contrast; it's off the black small-parts plate) + low-profile switch + glued backer, status LED in a
   tube (glue it).
 - **Back panel** (slides down rails): USB-C breakout + slide switch, placeholders until the parts are
   measured. On the reprint: make the window receptacle-sized with the board backed against the panel
@@ -157,13 +158,16 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
 - **Crown**: grille band + corner deck vents + flat deck with the 1x13 header (drops in from the top
   onto a floor; a glued cap over its edges takes the pull-off load) and two blind guide sockets (8 and 6
   mm posts, 16 deep). The stage above needs a 1.5 mm relief for the cap. Four corner pins locate the
-  crown on the baffle; four crown clips (living in the tray) give a ~25-30 N detent (beam estimate;
-  measure the coupon clip): push down on the ring and lift firmly to take it off.
+  crown on the baffle; four crown clips (living in the tray) lock it on. After the white fit test
+  (2026-12-13) Kyle asked for a flat catch under the top tooth, so the crown no longer pulls off:
+  press the four teeth in through the crown windows (two each side) and lift, or use the release key
+  (section 11). The tooth goes 2.4 mm into the window (0.1 below the outer face), 45 deg lead-in on
+  top, with 0.4 mm vertical play so it still drops in if the crown sits a little high.
 - Header pins (from above, controls nearest you, pin 1 on the left): 1 GP6 audio PWM, 2 audio return,
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
   (This replaces the 9-conductor table in section 5: power and ground are doubled.)
 - Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (it includes a usable front panel), then tray
-  3 h 02 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 04 / 27 g.
+  3 h 02 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 03 / 27 g.
 - Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
   into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
   dock glued on), crown.
@@ -173,7 +177,7 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   under servo + audio load and add capacitance or stagger servo moves if it sags; twist PWM with its
   return. Flashing: plug the laptop into the Pico's own USB in the head (the back port is power only),
   so the head must keep that port reachable.
-- Accepted limits: the crown clip can tip ~1 deg (weaker detent, still holds); the sleeve leaks until
+- Accepted limits: the crown clip can tip ~1 deg (still holds); the sleeve leaks until
   foam is fitted (section 11); a stick through a 3 mm side slot could reach the cone; drawn wires are
   schematic.
 
@@ -207,18 +211,19 @@ the speaker tab holes, available screws and basket clearance against the posts.
     bottom sleeve (2.5 mm tall), so it closes the ~2.1 mm gap to the speaker frame's edge.
   - A strip of tape over each of the four crown-clip notches in the baffle flange (~16 mm2 each).
   - Hot glue in the harness pass once the wires are in.
-  Fit: push down on the ring, lift the crown off (~13 mm to clear the clips), lift the baffle out.
+  Fit: press the crown clip teeth in and lift the crown off (~13 mm to clear the clips), lift the baffle out.
 - Crown release key (optional, postponed by Kyle 2026-12-12). Specs, from print/speaker_block.scad:
-  - What it's for: take the crown off one-handed without the ~40 N firm lift.
+  - What it's for: take the crown off. Since 2026-12-13 the clips lock (flat catch), so without it
+    you press four teeth in at once by hand. Now more useful than when it was postponed.
   - Shape: a flat U printed flat (arms flex like a ruler, so no layer-line breaks). The arms reach
     down the crown's +-x sides; the back of the U is a finger grip across the deck.
   - Crown outer width 126 mm (x), depth 137 mm (y), deck top z 82. Arms' inner faces ~126.6 apart
     (0.3 clear each side); a stop under the grip sets the prong height.
   - Crown windows (`cwin_z`, `cc_y`): 2 per side at y = -35 and +35 (70 apart), z 72.5-77.0, each
     12.6 wide (y) and 4.5 tall, through the 2.5 mm wall.
-  - Clip teeth: 2.2 deep into the window, 45 deg faces, tooth face 0.3 below the crown's outer surface.
-    Prongs ~10 x 3 (y x z), long enough to push the teeth 2.3-2.5 mm in (prong ~2.8 long), centred at
-    z ~74.7.
+  - Clip teeth: 2.4 deep into the window, flat catch at z 72.9, 45 deg lead-in up to z 75.3, tooth
+    face 0.1 below the crown's outer surface. Prongs ~10 x 3 (y x z), long enough to push the teeth
+    2.5-2.7 mm in (prong ~3.0 long), centred at z ~74.
   - Squeeze force ~5 N per tooth, ~10 N per arm; lifting the key then lifts the crown on its prongs.
   - Storage: two small hooks on the outer face of the back panel, added when that panel is reprinted
     for the measured USB-C board and switch.

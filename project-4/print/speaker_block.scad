@@ -263,13 +263,16 @@ module plate_clip() {   // tooth: flat underside on the ledge, ramp on top so th
     [55.3, ledge_z + 5.1], [52.9, ledge_z + 1.1]]);
 }
 module crown_clip(y = 35) {   // a spring between two windows: the square bottom tooth sits in the tray
-                              // window; the top tooth, 45 deg both ways, snaps 2.2 mm into the crown
-                              // window. A detent: ~10 N each by beam calc (~40 N for four, the head
-                              // weighs ~3 N): push down on the ring and lift firmly to take it off.
+                              // window; the top tooth snaps 2.4 mm into the crown window (nearly
+                              // flush with the outside). 45 deg lead-in on top, flat catch underneath
+                              // (Kyle, after the white fit test): the crown locks on and won't pull off.
+                              // To remove it, press the four teeth in through the crown windows and
+                              // lift (or the release key, build-plan section 11). 0.4 mm vertical play
+                              // so the tooth still drops in if the crown sits a little high.
   translate([0, y - cc_hw, 0]) rotate([90, 0, 0]) mirror([0, 0, 1]) linear_extrude(2 * cc_hw) polygon([
     [58.9, cc_bot], [60.5, cc_bot],
     [60.5, win_z[0] + 0.1], [62.5, win_z[0] + 0.1], [62.5, win_z[1] - 0.1], [60.5, win_z[1] - 0.1],    // bottom tooth
-    [60.5, cwin_z[0] + 0.05], [62.7, cwin_z[0] + 2.25], [60.5, cwin_z[1] - 0.05],   // top tooth, 45 deg both faces
+    [60.5, cwin_z[0] + 0.4], [62.9, cwin_z[0] + 0.4], [60.5, cwin_z[0] + 2.8],   // top tooth: flat catch, 45 deg lead-in
     [59.6, cwin_z[1] + 0.85], [58.9, cwin_z[1] + 0.85]]);   // 45 deg top chamfer for a clip leaning outward
 }
 
