@@ -232,4 +232,5 @@ Drafts live outside the repo until tidied; the full-robot 3D view is the viewer 
   that clip on and come off sideways without removing the head.
 - Head: black face carrier + white shell, 150 x 112 x 48, about 250 g (target 180), CG ~86 mm above the
   tilt axis. **Do not print the head until Kyle has measured the radar, camera and mics.** Camera lens
-  (M5Stack drawing): d7, centred, 14 mm from the USB-C end.
+  (M5Stack drawing, first-angle projection): d7, centred, 14 mm from the end OPPOSITE the USB-C port, so
+  near the top when the camera stands on its USB-C plug.
