@@ -64,6 +64,7 @@ latch_slots = [[-32, -12], [32, -12]];
 
 // ---------- panels ----------
 pw = 52; pt = 2.4; pz0 = 5; pcl = 0.25;
+pcl_t = 0.12;                      // groove play each side of the panel; 0.25 was ~0.3 loose on the white fit test (2026-12-13)
 win = 23;                          // window half-width; grooves reach 3.3 further
 p_out = D / 2 - 1;                 // panel outer face sits 1 mm inside the wall face
 rail_x0 = win; rail_x1 = win + 7;  // rail blocks behind the wall at each side of a window
@@ -103,12 +104,12 @@ module panel_rails(s) {
   mirror_x() difference() {
     translate([rail_x0, s > 0 ? id - 6 : -id - eps, floor_t - eps]) cube([rail_x1 - rail_x0, 6 + eps, split - floor_t + eps]);
     // the groove: panel thickness + clearance, cut 3.3 mm past the window edge
-    translate([rail_x0 - 1, s > 0 ? p_out - pt - pcl : -p_out - pcl, pz0])
-      cube([1 + 3.3, pt + 2 * pcl, split]);
+    translate([rail_x0 - 1, s > 0 ? p_out - pt - pcl_t : -p_out - pcl_t, pz0])
+      cube([1 + 3.3, pt + 2 * pcl_t, split]);
   }
 }
 module groove_in_wall(s) {   // the same groove continues into the wall itself
-  mirror_x() translate([rail_x0 - 1, s > 0 ? p_out - pt - pcl : -p_out - pcl, pz0]) cube([1 + 3.3, pt + 2 * pcl, split]);
+  mirror_x() translate([rail_x0 - 1, s > 0 ? p_out - pt - pcl_t : -p_out - pcl_t, pz0]) cube([1 + 3.3, pt + 2 * pcl_t, split]);
 }
 module plate_clip_rail() {   // the clip's top hook rests on this; ears keep it centred
   rail_top = split - 2.4;
@@ -285,8 +286,9 @@ module front_panel() {
   difference() {
     union() {
       panel_blank(-1);
-      // LED tube: 5.3 bore for 8.4 from the face, then 5.8 so the flange stops there (dome ~flush).
-      // 5.8 picked on the white fit test (2026-12-13): the LED went into all three rings.
+      // LED tube: Kyle's calipers (2026-12-13): body 5.0, flange only 5.2, so a flange step can't
+      // stop it. A 5.3 bore the whole way (prints ~5.1, snug on the body) with a 4.4 lip at the
+      // face: the dome rests on the lip and pokes ~0.5 mm out. Glue it from behind.
       translate([led[0], yi - eps, led[1]]) rotate([-90, 0, 0]) cylinder(d = 9.5, h = 10);
       // button: a round bore behind the face; the cap goes in from behind, then the switch, glued
       // where it just touches the cap
@@ -298,8 +300,8 @@ module front_panel() {
     // the INSIDE (the pot body sits in it): a recess on the outer face would face the bed.
     hull() for (dx = [-0.5, 0.5], dz = [-0.6, 0.6]) translate([knob[0] + dx, y0 - 1, knob[1] + dz]) rotate([-90, 0, 0]) cylinder(d = 7.4, h = pt + 2);
     translate([knob[0] - knob_edge - 2, y0 + 1.6, amp_pcb_z - 1.7]) cube([32, 2, knob[1] + 7 - amp_pcb_z + 1.7]);  // +-2 mm for the pot offset
-    translate([led[0], y0 - 1, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.3, h = 20);
-    translate([led[0], y0 + 8.4, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.8, h = 20);
+    translate([led[0], y0 - 1, led[1]]) rotate([-90, 0, 0]) cylinder(d = 4.4, h = 2);
+    translate([led[0], y0 + 0.8, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.3, h = 20);
     translate([btn[0], y0 - 1, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 6.0, h = pt + 2);
     translate([btn[0], yi - eps, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 9.2, h = btn_bore + 1);
   }
@@ -354,7 +356,7 @@ module amp_standin() {
   color("Black") translate([bx + 10, -p_out + pt + 8, amp_pcb_z + 1.6]) cube([7, 5, 2]);
 }
 module button_standin() { color("#555") translate([btn[0] - 3, -p_out + pt + 1.0 + 0.6, btn[1] - 3]) cube([6, 3.2, 6]); }
-module led_standin() { color("Red", 0.7) translate([led[0], -p_out - 0.2, led[1]]) rotate([-90, 0, 0]) { cylinder(d = 4.9, h = 8.6); translate([0, 0, 8.6]) cylinder(d = 5.5, h = 1); } }
+module led_standin() { color("Red", 0.7) translate([led[0], -p_out + 2.0, led[1]]) rotate([-90, 0, 0]) { sphere(d = 4.9); cylinder(d = 4.9, h = 6.1); translate([0, 0, 6.1]) cylinder(d = 5.2, h = 1); } }   // dome rests on the 4.4 lip
 module header_standin() { color("Black") translate([-hdr_len / 2, hdr_y - 1.25, hdr_face - 8.5]) cube([hdr_len, 2.5, 8.5]); }
 // harness plug on the perfboard: 1x14 male with pin 4 clipped off; the cable's 1x14 female has hole 4
 // plugged with a bit of plastic. An off-centre key blocks reversed AND shifted fits (a key at the end
