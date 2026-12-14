@@ -157,7 +157,7 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   header slot.
 - **Back panel** (slides down rails): USB-C breakout + slide switch, placeholders until the parts are
   measured. Switch body measured 2026-12-13: 8.65 long x 4 wide x 4 deep; slider 1.45 wide, sticks
-  out 3 (travel and pins still to measure; USB-C board not here yet). On the reprint: make the window receptacle-sized with the board backed against the panel
+  out 3, travels 1.87 (pins still to measure; USB-C board not here yet). On the reprint: make the window receptacle-sized with the board backed against the panel
   so a cable tug doesn't load the glue.
 - **Perfboard** 47 x 28 in guides on the left wall (a dab of glue in each slot): 5 V bus, caps,
   10k/1k/10 nF divider. Wires solder straight to it.
