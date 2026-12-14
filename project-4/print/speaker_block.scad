@@ -60,7 +60,8 @@ guides = [[-26, 22, 8.5], [26, 22, 6.5]];   // sockets for 8 and 6 mm guide post
 guide_depth = 17.2;                // 16 usable (1.2 floor): >= 9 mm of guidance before 6 mm of pin engagement
 hdr_n = 13; hdr_y = 34; hdr_len = hdr_n * 2.54;
 // Kyle, white fit test (2026-12-13): cutting a female strip close to 13 makes pin 13 fall out, so
-// the slot is 35 long: pin 1's factory-cut end goes against the left end wall (that locates it),
+// the slot is 35 long: pin 1's factory-cut end goes against the left end wall (that locates it;
+// hot-glue it there, hard left, plus a dab under it: nothing else stops it sliding right),
 // the rough cut end with a part 14th position goes right. The pins barely clear the floor, so the
 // floor under the header is 0.4 (two layers), was 0.8.
 hdr_slot = 35; hdr_floor = 0.4;
@@ -208,10 +209,12 @@ module baffle() {
     // reliefs round the four plate posts (post tops 35.5, r 4; plate can rise ~0.5)
     for (x = [-1, 1], y = [-1, 1]) translate([x * (84 / sqrt(2) / 2 + 2.5 / sqrt(2)), y * (84 / sqrt(2) / 2 + 2.5 / sqrt(2)), throat_z - 1]) cylinder(r = 5.5, h = 36.4 - throat_z + 1);
     // notches the crown clips pass through
+    // inner edge 56.8 (was 57.4): the 2.4 mm flat-catch tooth bends the clip ~1.5 mm in at this
+    // height while the crown goes on (astra + fable review, 2026-12-13)
     mirror_x() for (y = cc_y) hull() {
-      translate([57.4, y - cc_hw - 0.6, split + 0.5]) cube([W / 2 - 57.4 + 1, 2 * cc_hw + 1.2, bfl_t - 1]);
-      translate([57.4, y - cc_hw - 1.4, split - eps]) cube([W / 2 - 57.4 + 1, 2 * cc_hw + 2.8, eps]);
-      translate([57.4, y - cc_hw - 1.4, split + bfl_t]) cube([W / 2 - 57.4 + 1, 2 * cc_hw + 2.8, eps]);
+      translate([56.8, y - cc_hw - 0.6, split + 0.5]) cube([W / 2 - 56.8 + 1, 2 * cc_hw + 1.2, bfl_t - 1]);
+      translate([56.8, y - cc_hw - 1.4, split - eps]) cube([W / 2 - 56.8 + 1, 2 * cc_hw + 2.8, eps]);
+      translate([56.8, y - cc_hw - 1.4, split + bfl_t]) cube([W / 2 - 56.8 + 1, 2 * cc_hw + 2.8, eps]);
     }  // ~16 mm2 open beside each clip: tape over later
     for (c = crown_pins) translate([c[0], c[1], split - 1]) cylinder(d = 4.0, h = bfl_t + 2);   // crown pin holes
     // harness pass, back-left: seal with hot glue after the wires are in
@@ -249,7 +252,7 @@ module crown() {
     // header: drops in from the top onto a 0.4 floor (plugging in pushes it onto the floor); the
     // legs come out 2+ mm below for soldering. hdr_cap, glued on the deck over the header's edges,
     // takes the pull when the stage above comes off. The stage above needs a 1.5 mm relief for it.
-    translate([-hdr_len / 2 - 0.2, hdr_y - 1.375, hdr_face - 8.5]) cube([hdr_slot, 2.75, 8.5 + 2]);
+    translate([-hdr_len / 2 - 0.05, hdr_y - 1.375, hdr_face - 8.5]) cube([hdr_slot, 2.75, 8.5 + 2]);   // left wall puts pin 1 at its nominal x
     translate([-hdr_len / 2 + 0.3, hdr_y - 0.8, hdr_face - 8.5 - 1]) cube([hdr_len - 0.6, 1.6, 2]);   // leg slot
     // extra sound exits in the deck corners, outside the stage above's ~80 mm footprint
     for (sx = [-1, 1], sy = [-1, 1]) for (k = [0 : 3])
@@ -274,12 +277,13 @@ module crown_clip(y = 35) {   // a spring between two windows: the square bottom
                               // flush with the outside). 45 deg lead-in on top, flat catch underneath
                               // (Kyle, after the white fit test): the crown locks on and won't pull off.
                               // To remove it, press the four teeth in through the crown windows and
-                              // lift (or the release key, build-plan section 11). 0.4 mm vertical play
-                              // so the tooth still drops in if the crown sits a little high.
+                              // lift (or the release key, build-plan section 11). 0.6 mm vertical play
+                              // so the tooth still drops in if the crown sits a little high or the
+                              // window's bridged bottom edge sags (fable review).
   translate([0, y - cc_hw, 0]) rotate([90, 0, 0]) mirror([0, 0, 1]) linear_extrude(2 * cc_hw) polygon([
     [58.9, cc_bot], [60.5, cc_bot],
     [60.5, win_z[0] + 0.1], [62.5, win_z[0] + 0.1], [62.5, win_z[1] - 0.1], [60.5, win_z[1] - 0.1],    // bottom tooth
-    [60.5, cwin_z[0] + 0.4], [62.9, cwin_z[0] + 0.4], [60.5, cwin_z[0] + 2.8],   // top tooth: flat catch, 45 deg lead-in
+    [60.5, cwin_z[0] + 0.6], [62.9, cwin_z[0] + 0.6], [60.5, cwin_z[0] + 3.0],   // top tooth: flat catch, 45 deg lead-in
     [59.6, cwin_z[1] + 0.85], [58.9, cwin_z[1] + 0.85]]);   // 45 deg top chamfer for a clip leaning outward
 }
 

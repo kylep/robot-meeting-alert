@@ -151,8 +151,10 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   Panel grooves have 0.12 mm play each side (0.25 was ~0.3 loose on the fit test).
 - **Header holder**: the slot is 35 mm long (Kyle: cutting a female strip close to 13 makes pin 13
   fall out). Cut through the 14th position, put pin 1's factory end against the slot's left end
-  wall (that locates the pins for the stage above), the rough end goes right. Floor under the
-  header is 0.4 mm so the short pins come through for soldering.
+  wall (that locates the pins for the stage above), the rough end goes right. Hot-glue it hard
+  left with a dab under it before the cap: nothing else stops it sliding right (up to ~0.7 mm, more
+  than the stage above's pins can take). Floor under the header is 0.4 mm so the short pins come
+  through for soldering; the stage above must bottom on the deck, not on the header.
 - **Fit test 2** (`print/speaker_block_coupon2.scad`, white, 22 min / 5 g): the changed rail groove,
   the flat-catch crown clip (tested in the white crown corner piece), the LED lip and the 35 mm
   header slot.
@@ -175,11 +177,13 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   (2026-12-13) Kyle asked for a flat catch under the top tooth, so the crown no longer pulls off:
   press the four teeth in through the crown windows (two each side) and lift, or use the release key
   (section 11). The tooth goes 2.4 mm into the window (0.1 below the outer face), 45 deg lead-in on
-  top, with 0.4 mm vertical play so it still drops in if the crown sits a little high.
+  top, with 0.6 mm vertical play so it still drops in if the crown sits a little high. The baffle's
+  clip notches reach in to x 56.8 so the bent clip clears them. When fitting the crown, listen for
+  four clicks; a clip that didn't snap stays bent and will creep.
 - Header pins (from above, controls nearest you, pin 1 on the left): 1 GP6 audio PWM, 2 audio return,
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
   (This replaces the 9-conductor table in section 5: power and ground are doubled.)
-- Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (it includes a usable front panel), then tray
+- Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (its front panel is now out of date: use the one on the small-parts plate), then tray
   3 h 11 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g (all fits confirmed on fit tests 1-2 except the LED depth).
 - Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
   into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
@@ -234,9 +238,10 @@ the speaker tab holes, available screws and basket clearance against the posts.
     (0.3 clear each side); a stop under the grip sets the prong height.
   - Crown windows (`cwin_z`, `cc_y`): 2 per side at y = -35 and +35 (70 apart), z 72.5-77.0, each
     12.6 wide (y) and 4.5 tall, through the 2.5 mm wall.
-  - Clip teeth: 2.4 deep into the window, flat catch at z 72.9, 45 deg lead-in up to z 75.3, tooth
-    face 0.1 below the crown's outer surface. Prongs ~10 x 3 (y x z), long enough to push the teeth
-    2.5-2.7 mm in (prong ~3.0 long), centred at z ~74.
+  - Clip teeth: 2.4 deep into the window, flat catch at z 73.1, 45 deg lead-in up to z 75.5, tooth
+    face 0.1 below the crown's outer surface. Prongs ~10 x 4.3 (y x z): the full window height, so
+    lifting the key can't let a tooth spring back under the window edge (fable review). Long
+    enough to push the teeth 2.5-2.7 mm in (prong ~3.0 long), bottom edge at the window bottom.
   - Squeeze force ~5 N per tooth, ~10 N per arm; lifting the key then lifts the crown on its prongs.
   - Storage: two small hooks on the outer face of the back panel, added when that panel is reprinted
     for the measured USB-C board and switch.
