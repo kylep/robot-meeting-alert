@@ -184,7 +184,7 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
   (This replaces the 9-conductor table in section 5: power and ground are doubled.)
 - Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (its front panel is now out of date: use the one on the small-parts plate), then tray
-  3 h 11 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g (all fits confirmed on fit tests 1-2 except the LED depth).
+  3 h 11 / 118 g, crown 2 h 45 / 58 g black + 6 g white (two-colour: the thin grille slats are white, parts crown_print_black + crown_print_slats), baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g (all fits confirmed on fit tests 1-2 except the LED depth).
 - Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
   into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
   dock glued on), crown.

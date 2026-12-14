@@ -229,6 +229,16 @@ module grille_cuts() {
   for (y = [-id + 12 : slot_pitch : id - 12]) if (abs(abs(y) - 35) > 9) for (s = [-1, 1])
     translate([s > 0 ? iw - eps : -W / 2 - eps, y - slot_w / 2, slot_z0]) cube([wall + 2 * eps, slot_w, slot_h]);
 }
+// two-colour crown (Kyle, 2026-12-14): the thin slats between two neighbouring grille slots print
+// white (nozzle 1), everything else black. Wider solid bits between slot groups stay black.
+module slat_boxes() {
+  xs = [for (x = [-iw + 12 : slot_pitch : iw - 12]) x];
+  ys = [for (y = [-id + 12 : slot_pitch : id - 12]) if (abs(abs(y) - 35) > 9) y];
+  for (i = [0 : len(xs) - 2]) if (abs(xs[i + 1] - xs[i] - slot_pitch) < 0.01) for (s = [-1, 1])
+    translate([xs[i] + slot_w / 2, s > 0 ? id - 0.01 : -D / 2 - 0.01, slot_z0]) cube([slot_pitch - slot_w, wall + 0.02, slot_h]);
+  for (i = [0 : len(ys) - 2]) if (abs(ys[i + 1] - ys[i] - slot_pitch) < 0.01) for (s = [-1, 1])
+    translate([s > 0 ? iw - 0.01 : -W / 2 - 0.01, ys[i] + slot_w / 2, slot_z0]) cube([wall + 0.02, slot_pitch - slot_w, slot_h]);
+}
 cwin_z = [72.5, 77.0];
 crown_pins = [[-52, -58], [52, -58], [-52, 58], [52, 58]];   // locate the crown on the baffle (+-0.2)             // crown windows the clip tops snap into
 module crown() {
@@ -476,6 +486,8 @@ else if (part == "tray") tray();
 else if (part == "baffle_print") translate([0, 0, split + bfl_t]) rotate([180, 0, 0]) baffle();
 else if (part == "baffle") baffle();
 else if (part == "crown_print") translate([0, 0, deck_top]) rotate([180, 0, 0]) crown();
+else if (part == "crown_print_black") translate([0, 0, deck_top]) rotate([180, 0, 0]) difference() { crown(); slat_boxes(); }
+else if (part == "crown_print_slats") translate([0, 0, deck_top]) rotate([180, 0, 0]) intersection() { crown(); slat_boxes(); }
 else if (part == "crown") crown();
 else if (part == "front_print") rotate([90, 0, 0]) translate([0, p_out, 0]) front_panel();
 else if (part == "back_print") rotate([-90, 0, 0]) translate([0, -p_out, 0]) back_panel();
