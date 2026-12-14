@@ -148,8 +148,13 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   the black small-parts plate. Low-profile switch, status LED (measured: body 5.0, flange 5.2) in a 5.3
   bore with a 4.4 lip at the face: the dome rests on the lip and pokes ~0.5 mm out; glue it from behind.
   Panel grooves have 0.12 mm play each side (0.25 was ~0.3 loose on the fit test).
-- **Fit test 2** (`print/speaker_block_coupon2.scad`, white, 20 min / 3 g): the changed rail groove,
-  the flat-catch crown clip (tested in the white crown corner piece) and the LED lip.
+- **Header holder**: the slot is 35 mm long (Kyle: cutting a female strip close to 13 makes pin 13
+  fall out). Cut through the 14th position, put pin 1's factory end against the slot's left end
+  wall (that locates the pins for the stage above), the rough end goes right. Floor under the
+  header is 0.4 mm so the short pins come through for soldering.
+- **Fit test 2** (`print/speaker_block_coupon2.scad`, white, 22 min / 5 g): the changed rail groove,
+  the flat-catch crown clip (tested in the white crown corner piece), the LED lip and the 35 mm
+  header slot.
 - **Back panel** (slides down rails): USB-C breakout + slide switch, placeholders until the parts are
   measured. On the reprint: make the window receptacle-sized with the board backed against the panel
   so a cable tug doesn't load the glue.

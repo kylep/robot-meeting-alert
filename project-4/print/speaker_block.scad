@@ -59,6 +59,11 @@ slot_w = 3; slot_pitch = 5.2; slot_z0 = crown_z + 2.3; slot_h = 12.5;
 guides = [[-26, 22, 8.5], [26, 22, 6.5]];   // sockets for 8 and 6 mm guide posts
 guide_depth = 17.2;                // 16 usable (1.2 floor): >= 9 mm of guidance before 6 mm of pin engagement
 hdr_n = 13; hdr_y = 34; hdr_len = hdr_n * 2.54;
+// Kyle, white fit test (2026-12-13): cutting a female strip close to 13 makes pin 13 fall out, so
+// the slot is 35 long: pin 1's factory-cut end goes against the left end wall (that locates it),
+// the rough cut end with a part 14th position goes right. The pins barely clear the floor, so the
+// floor under the header is 0.4 (two layers), was 0.8.
+hdr_slot = 35; hdr_floor = 0.4;
 hdr_face = deck_top;               // female header top face, flush with the deck (the cap sits on top)
 latch_slots = [[-32, -12], [32, -12]];
 
@@ -236,14 +241,14 @@ module crown() {
         translate([0, 0, -2]) cylinder(d1 = 3.2, d2 = 3.6, h = 2 + eps);
       }
       // header holder block under the deck
-      translate([-hdr_len / 2 - 2, hdr_y - 3.4, hdr_face - 8.5 - 0.8]) cube([hdr_len + 4, 6.8, deck_top - (hdr_face - 8.5 - 0.8)]);
+      translate([-hdr_len / 2 - 2, hdr_y - 3.4, hdr_face - 8.5 - hdr_floor]) cube([hdr_slot + 3.8, 6.8, deck_top - (hdr_face - 8.5 - hdr_floor)]);
     }
     grille_cuts();
     for (g = guides) translate([g[0], g[1], deck_top - guide_depth + 1.2]) cylinder(d = g[2], h = guide_depth);   // 1.2 floor
-    // header: drops in from the top onto a 0.8 floor (plugging in pushes it onto the floor); the
+    // header: drops in from the top onto a 0.4 floor (plugging in pushes it onto the floor); the
     // legs come out 2+ mm below for soldering. hdr_cap, glued on the deck over the header's edges,
     // takes the pull when the stage above comes off. The stage above needs a 1.5 mm relief for it.
-    translate([-hdr_len / 2 - 0.2, hdr_y - 1.375, hdr_face - 8.5]) cube([hdr_len + 0.4, 2.75, 8.5 + 2]);
+    translate([-hdr_len / 2 - 0.2, hdr_y - 1.375, hdr_face - 8.5]) cube([hdr_slot, 2.75, 8.5 + 2]);
     translate([-hdr_len / 2 + 0.3, hdr_y - 0.8, hdr_face - 8.5 - 1]) cube([hdr_len - 0.6, 1.6, 2]);   // leg slot
     // extra sound exits in the deck corners, outside the stage above's ~80 mm footprint
     for (sx = [-1, 1], sy = [-1, 1]) for (k = [0 : 3])
