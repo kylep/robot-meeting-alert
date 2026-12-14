@@ -145,8 +145,9 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   on the white fit test), pot axis measured ~5.7 mm from the amp board's edge, amp on the pot nut plus
   a glued shelf, printed knob for the 6 mm shaft. Push-to-talk cap and switch backer are the white
   ones from the fit test (Kyle likes the white button; the backer is hidden and glued), so both are off
-  the black small-parts plate. Low-profile switch, status LED (measured: body 5.0, flange 5.2) in a 5.3
-  bore with a 4.4 lip at the face: the dome rests on the lip and pokes ~0.5 mm out; glue it from behind.
+  the black small-parts plate. Low-profile switch, status LED (measured: body 5.0, flange 5.2, base to tip
+  8.88) in a 5.3 bore 8.4 deep: the flange stops on the tube's back end (the bore prints ~5.0) and the
+  dome pokes ~0.5 mm out; glue it from behind. (Fit test 2's 4.4 lip version sat ~3 mm too deep.)
   Panel grooves have 0.12 mm play each side (0.25 was ~0.3 loose on the fit test).
 - **Header holder**: the slot is 35 mm long (Kyle: cutting a female strip close to 13 makes pin 13
   fall out). Cut through the 14th position, put pin 1's factory end against the slot's left end
@@ -179,7 +180,7 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
   (This replaces the 9-conductor table in section 5: power and ground are doubled.)
 - Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (it includes a usable front panel), then tray
-  3 h 11 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g.
+  3 h 11 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g (all fits confirmed on fit tests 1-2 except the LED depth).
 - Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
   into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
   dock glued on), crown.
