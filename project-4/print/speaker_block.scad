@@ -81,7 +81,7 @@ knob_edge = 5.7;
 btn = [16, 21];
 btn_bore = 6.5;                    // cap flange 1 + travel 0.6 + switch 3.2 + glue room
 led = [16, 42];
-led_depth = 8.4;                   // outer face to the tube's back end (the LED flange stops there)
+led_depth = 7.6;                   // outer face to the tube's back end (the LED flange stops there)
 amp_pcb_z = knob[1] - 6.5 - 1.6;   // 12.9
 
 // ---------- clips ----------
@@ -308,7 +308,9 @@ module front_panel() {
       panel_blank(-1);
       // LED tube: Kyle's calipers (2026-12-13): body 5.0, flange 5.2, base to dome tip 8.88. The
       // 5.3 bore prints ~5.0-5.1, so the flange stops on the tube's back end (fit test 2 showed
-      // that); the tube is 8.4 deep from the outer face so the dome pokes ~0.5 out. Glue from behind.
+      // that). Tube 7.6 deep from the outer face (was 8.4; both reviews: 8.88 likely includes a ~1 mm
+      // flange, so 8.4 left the dome ~0.5 under the face). Dome pokes out ~0.3 (1 mm flange) to ~1.3
+      // (no flange in the 8.88). Not measured yet: the flange thickness. Glue from behind.
       translate([led[0], yi - eps, led[1]]) rotate([-90, 0, 0]) cylinder(d = 9.5, h = led_depth - pt + eps);
       // button: a round bore behind the face; the cap goes in from behind, then the switch, glued
       // where it just touches the cap
@@ -375,7 +377,7 @@ module amp_standin() {
   color("Black") translate([bx + 10, -p_out + pt + 8, amp_pcb_z + 1.6]) cube([7, 5, 2]);
 }
 module button_standin() { color("#555") translate([btn[0] - 3, -p_out + pt + 1.0 + 0.6, btn[1] - 3]) cube([6, 3.2, 6]); }
-module led_standin() { color("Red", 0.7) translate([led[0], -p_out + led_depth - 8.88, led[1]]) rotate([-90, 0, 0]) { translate([0, 0, 2.5]) sphere(d = 4.9); translate([0, 0, 2.5]) cylinder(d = 4.9, h = 8.88 - 2.5); translate([0, 0, 8.88]) cylinder(d = 5.2, h = 1); } }   // flange on the tube end, dome ~0.5 out
+module led_standin() { color("Red", 0.7) translate([led[0], -p_out + led_depth - 8.88, led[1]]) rotate([-90, 0, 0]) { translate([0, 0, 2.5]) sphere(d = 4.9); translate([0, 0, 2.5]) cylinder(d = 4.9, h = 8.88 - 2.5); translate([0, 0, 8.88]) cylinder(d = 5.2, h = 1); } }   // flange on the tube end
 module header_standin() { color("Black") translate([-hdr_len / 2, hdr_y - 1.25, hdr_face - 8.5]) cube([hdr_len, 2.5, 8.5]); }
 // harness plug on the perfboard: 1x14 male with pin 4 clipped off; the cable's 1x14 female has hole 4
 // plugged with a bit of plastic. An off-centre key blocks reversed AND shifted fits (a key at the end

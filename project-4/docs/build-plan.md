@@ -146,8 +146,9 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   a glued shelf, printed knob for the 6 mm shaft. Push-to-talk cap and switch backer are the white
   ones from the fit test (Kyle likes the white button; the backer is hidden and glued), so both are off
   the black small-parts plate. Low-profile switch, status LED (measured: body 5.0, flange 5.2, base to tip
-  8.88) in a 5.3 bore 8.4 deep: the flange stops on the tube's back end (the bore prints ~5.0) and the
-  dome pokes ~0.5 mm out; glue it from behind. (Fit test 2's 4.4 lip version sat ~3 mm too deep.)
+  8.88) in a 5.3 bore 7.6 deep: the flange stops on the tube's back end (the bore prints ~5.0) and the
+  dome pokes ~0.3-1.3 mm out, depending on the flange thickness (not measured yet); glue it from behind.
+  The front panel prints white (Kyle, 2026-12-14), on its own on nozzle 1, so it is off the black plate. (Fit test 2's 4.4 lip version sat ~3 mm too deep.)
   Panel grooves have 0.12 mm play each side (0.25 was ~0.3 loose on the fit test).
 - **Header holder**: the slot is 35 mm long (Kyle: cutting a female strip close to 13 makes pin 13
   fall out). Cut through the 14th position, put pin 1's factory end against the slot's left end
