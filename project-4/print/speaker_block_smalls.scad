@@ -9,7 +9,6 @@ translate([83.90, -34.00, 0.00]) p("crown_clip_print");
 translate([93.70, -34.00, 0.00]) p("crown_clip_print");
 translate([103.50, -34.00, 0.00]) p("crown_clip_print");
 translate([113.30, -34.00, 0.00]) p("crown_clip_print");
-translate([4.50, 68.40, -0.00]) p("btn_backer");
 translate([15.00, 81.90, -0.00]) p("amp_shelf_print");
 translate([51.60, 17.40, -0.00]) p("plug_dock_print");
 translate([117.27, 67.30, -0.00]) p("hdr_cap_print");

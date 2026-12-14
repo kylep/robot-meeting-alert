@@ -285,18 +285,21 @@ module front_panel() {
   difference() {
     union() {
       panel_blank(-1);
-      // LED tube: 5.3 bore for 8.4 from the face, then 6.0 so the flange stops there (dome ~flush)
+      // LED tube: 5.3 bore for 8.4 from the face, then 5.8 so the flange stops there (dome ~flush).
+      // 5.8 picked on the white fit test (2026-12-13): the LED went into all three rings.
       translate([led[0], yi - eps, led[1]]) rotate([-90, 0, 0]) cylinder(d = 9.5, h = 10);
       // button: a round bore behind the face; the cap goes in from behind, then the switch, glued
       // where it just touches the cap
       translate([btn[0], yi - eps, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 13, h = btn_bore);
     }
-    // knob: 7.6 wide slot, +-1.2 mm of height play (the washer covers it). Thinned to 1.6 from
+    // knob: 7.4 wide slot, +-0.5 sideways and +-0.6 up/down (8.4 x 8.6 overall). Kyle's white fit
+    // test (2026-12-13): the old 9.6 x 10 hole worked but was a bit big for his 11.25 mm washer.
+    // Thinned to 1.6 from
     // the INSIDE (the pot body sits in it): a recess on the outer face would face the bed.
-    hull() for (dx = [-1, 1], dz = [-1.2, 1.2]) translate([knob[0] + dx, y0 - 1, knob[1] + dz]) rotate([-90, 0, 0]) cylinder(d = 7.6, h = pt + 2);
+    hull() for (dx = [-0.5, 0.5], dz = [-0.6, 0.6]) translate([knob[0] + dx, y0 - 1, knob[1] + dz]) rotate([-90, 0, 0]) cylinder(d = 7.4, h = pt + 2);
     translate([knob[0] - knob_edge - 2, y0 + 1.6, amp_pcb_z - 1.7]) cube([32, 2, knob[1] + 7 - amp_pcb_z + 1.7]);  // +-2 mm for the pot offset
     translate([led[0], y0 - 1, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.3, h = 20);
-    translate([led[0], y0 + 8.4, led[1]]) rotate([-90, 0, 0]) cylinder(d = 6.0, h = 20);
+    translate([led[0], y0 + 8.4, led[1]]) rotate([-90, 0, 0]) cylinder(d = 5.8, h = 20);
     translate([btn[0], y0 - 1, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 6.0, h = pt + 2);
     translate([btn[0], yi - eps, btn[1]]) rotate([-90, 0, 0]) cylinder(d = 9.2, h = btn_bore + 1);
   }

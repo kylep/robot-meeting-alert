@@ -140,11 +140,13 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
 - **Tray** 126 x 137 x 61.7 with Kyle's flat 15 mm ring (156 x 167 overall). The white plate drops
   into a floor recess; two flat-printed plate clips hang on wall rails, flex as the plate passes and
   snap over its ledges.
-- **Front panel** (slides down rails): volume knob through a slot that allows +-1 mm sideways and
-  +-1.2 mm up/down (pot axis measured ~5.7 mm from the amp board's edge), amp on the pot nut plus a
-  glued shelf, printed knob, push-to-talk cap (white, the one from the fit test: Kyle likes the
-  contrast; it's off the black small-parts plate) + low-profile switch + glued backer, status LED in a
-  tube (glue it).
+- **Front panel** (slides down rails): volume knob through a slot that allows +-0.5 mm sideways and
+  +-0.6 mm up/down (8.4 x 8.6 hole; Kyle's washer is 11.25 mm, the old 9.6 x 10 hole was "a bit big"
+  on the white fit test), pot axis measured ~5.7 mm from the amp board's edge, amp on the pot nut plus
+  a glued shelf, printed knob for the 6 mm shaft. Push-to-talk cap and switch backer are the white
+  ones from the fit test (Kyle likes the white button; the backer is hidden and glued), so both are off
+  the black small-parts plate. Low-profile switch, status LED in a tube with a 5.8 mm flange stop
+  (picked on the fit test; glue it).
 - **Back panel** (slides down rails): USB-C breakout + slide switch, placeholders until the parts are
   measured. On the reprint: make the window receptacle-sized with the board backed against the panel
   so a cable tug doesn't load the glue.
@@ -167,7 +169,7 @@ Files: `print/speaker_block.scad` (parts), `print/speaker_block_coupon.scad` + `
   3 GP11 PTT, 4 GP7 LED, 5 GP8 beeper, 6-7 head GND, 8-9 head +5 V, 10-11 servo GND, 12-13 servo +5 V.
   (This replaces the 9-conductor table in section 5: power and ground are doubled.)
 - Print, black PLA nozzle 2: coupon 1 h 34 / 35 g first (it includes a usable front panel), then tray
-  3 h 02 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 03 / 27 g.
+  3 h 02 / 118 g, crown 2 h 23 / 56 g, baffle 1 h 23 / 45 g, small parts 1 h 02 / 27 g.
 - Assembly order: plate clips on their rails, plate in (glue dabs at its corners stop rattle), perfboard
   into its guides, then the crown clips into the tray windows, front + back panels, baffle (with the
   dock glued on), crown.
