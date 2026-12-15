@@ -3,7 +3,7 @@
 PICO_TOOLCHAIN_PATH ?= $(wildcard $(HOME)/.local/arm-gnu-toolchain/arm-gnu-toolchain-15.3.rel2-darwin-arm64-arm-none-eabi)
 PICO_SDK_TAG ?= 2.3.1
 
-.PHONY: all test firmware flash monitor clean mictest mictest-flash mictest-run
+.PHONY: all test firmware flash monitor clean mictest mictest-flash mictest-run servotest servotest-flash
 
 all: test firmware
 
@@ -34,6 +34,17 @@ mictest:
 mictest-flash: mictest
 	-../project-3/build/mac/rmactl stop > /dev/null 2>&1
 	picotool load -x -f build/mictest/rma4_mictest.uf2
+
+# Power-switch load test (servotest/): both servos swing end to end every 1.5 s.
+servotest:
+	cmake -S servotest/firmware -B build/servotest -G Ninja \
+		-DPICO_SDK_FETCH_FROM_GIT=ON -DPICO_SDK_FETCH_FROM_GIT_TAG:STRING=$(PICO_SDK_TAG) \
+		$(if $(PICO_TOOLCHAIN_PATH),-DPICO_TOOLCHAIN_PATH=$(PICO_TOOLCHAIN_PATH))
+	cmake --build build/servotest
+
+servotest-flash: servotest
+	-../project-3/build/mac/rmactl stop > /dev/null 2>&1
+	picotool load -x -f build/servotest/rma4_servotest.uf2
 
 mictest-run:
 	python3 mictest/mictest.py
