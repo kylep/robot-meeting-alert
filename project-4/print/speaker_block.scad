@@ -341,33 +341,54 @@ swb = [8.65, 4, 4]; sw = [14, 18];
 sw_rec = 0.5;                      // body face 0.5 under the panel's outer face; slider pokes ~2.5 out
 sh = [3 * 2.54, 2.54, 8.5];        // the 1x3 female header body (x, z, length along y)
 sw_hole = [swb[0] + 0.45, swb[1] + 0.45];
+sh_stub = 1.6;                     // extra sleeve length for the stub left by cutting through a 4th position
 module back_panel() {   // board drops into a pocket from above, socket at the window, hot-glued;
-                        // switch plugs in from outside into a 1x3 female header glued in a sleeve behind it.
-  y1 = p_out - pt;
-  pk = [ub[0] + 0.5, ub[1] + 0.4];  // board pocket (x, y)
+                        // switch plugs in from outside into a 1x3 female header in a sleeve behind it.
+  y1 = p_out - pt; yb = p_out - sw_rec - swb[2];   // inner face; switch body's back face
+  pk = [ub[0] + 0.5, ub[1] + 0.2];  // board pocket (x, y)
   difference() {
     union() {
       panel_blank(1);
       for (s = [-1, 1]) translate([usb[0] + s * (pk[0] / 2 + 0.75) - 0.75, y1 - pk[1] - 1.5, ub_z - 2]) {
         cube([1.5, pk[1] + 1.5 + eps, 2 + ub[2] + 1]);                                   // side wall
         translate([s > 0 ? -2.3 : 1.5, 0, 0]) cube([2.3 + eps, pk[1] + 1.5 + eps, 2]);   // floor rail
-        translate([s > 0 ? -1.2 : 1.5, 0, 0]) cube([1.2 + eps, 1.5, 2 + ub[2] + 1]);     // back stop
       }
-      // switch pocket + header sleeve behind the panel, 1.2 walls
-      translate([sw[0] - sw_hole[0] / 2 - 1.2, p_out - sw_rec - swb[2] - sh[2], sw[1] - sw_hole[1] / 2 - 1.2])
-        cube([sw_hole[0] + 2.4, y1 - (p_out - sw_rec - swb[2] - sh[2]) + eps, sw_hole[1] + 2.4]);
+      // back stop: a full-width bar behind the board (its rear corners are rounded), board height only
+      translate([usb[0] - pk[0] / 2 - eps, y1 - pk[1] - 1.5, ub_z]) cube([pk[0] + 2 * eps, 1.5, ub[2] + 1]);
+      // switch pocket + header sleeve behind the panel, 1.2 walls; the sleeve ends at the header's back
+      translate([sw[0] - sw_hole[0] / 2 - 1.2, yb - 1 - sh[2], sw[1] - sw_hole[1] / 2 - 1.2])
+        cube([sw_hole[0] + 2.4 + sh_stub, y1 - (yb - 1 - sh[2]) + eps, sw_hole[1] + 2.4]);
     }
-    // the floor rails stop 4 mm short of the far edge so the end pads stay clear for soldering
-    for (s = [-1, 1]) translate([usb[0] + (s > 0 ? pk[0] / 2 - 2.4 : -pk[0] / 2), y1 - pk[1] - 1.6, ub_z - 2.1]) cube([2.4, 1.6 + 4, 2.2]);
+    // the floor rails stop 5.5 mm short of the far edge: the pads sit ~2.7 from it (astra, photo scale)
+    for (s = [-1, 1]) translate([usb[0] + (s > 0 ? pk[0] / 2 - 2.4 : -pk[0] / 2), y1 - pk[1] - eps, ub_z - 2.1]) cube([2.4, 5.5, 2.1 + eps]);
     translate([usb[0] - 6.5, y1 - 1, usb[1] - 3.7]) cube([13, pt + 2, 7.4]);    // plug overmould window
-    // switch: socket 1 mm into the panel and 3 mm proud behind it, slider slot through the rest
-    // switch: a body-sized hole from outside, then the header sleeve (open at the back for the header's
-    // tails and glue). 0.5 mm stops at the sleeve's front ends hold the header against the switch's push.
-    translate([sw[0] - sw_hole[0] / 2, p_out - sw_rec - swb[2], sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], swb[2] + sw_rec + 1, sw_hole[1]]);
+    // switch: a body-sized hole from outside, with a pry notch at each end (a switch whose slider
+    // snapped can be levered out with a small screwdriver)
+    translate([sw[0] - sw_hole[0] / 2, yb, sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], swb[2] + sw_rec + 1, sw_hole[1]]);
+    for (s = [-1, 1]) translate([sw[0] + s * (sw_hole[0] / 2 + 0.4) - 0.6, yb + swb[2] - 2.5, sw[1] - 1]) cube([1.2, 2.5 + sw_rec + 1, 2]);
+    // header sleeve: the header goes in from BEHIND (cut through the 4th position: room for the stub on
+    // +x, factory end against the -x wall). 1 mm stops at its front ends keep it from following the
+    // switch out; the printed sw_keeper, glued over the sleeve's end, takes the switch's push.
     difference() {
-      translate([sw[0] - sh[0] / 2 - 0.25, p_out - sw_rec - swb[2] - sh[2] - 1, sw[1] - sh[1] / 2 - 0.25]) cube([sh[0] + 0.5, sh[2] + 1 + eps, sh[1] + 0.5]);
-      for (s = [-1, 1]) translate([sw[0] + s * (sh[0] / 2 - 0.25) - 0.5, p_out - sw_rec - swb[2] - 1.0, sw[1] - 3]) cube([1, 1.0 + eps, 6]);
+      translate([sw[0] - sh[0] / 2 - 0.25, yb - 1 - sh[2] - 1, sw[1] - sh[1] / 2 - 0.25]) cube([sh[0] + 0.5 + sh_stub, sh[2] + 2 + eps, sh[1] + 0.5]);
+      translate([sw[0] - sh[0] / 2 - 0.5, yb - 1, sw[1] - 3]) cube([sh[0] / 2 - 2.54 - 0.32 - 0.2 + 0.5, 1 + eps, 6]);
+      translate([sw[0] + 2.54 + 0.32 + 0.2, yb - 1, sw[1] - 3]) cube([sh[0] / 2 + sh_stub, 1 + eps, 6]);
     }
+  }
+}
+module sw_keeper_in_place() {
+  yb = p_out - sw_rec - swb[2];
+  w = sw_hole[1] + 2.4 + 2.7;   // keeper height (z)
+  translate([sw[0] - sw_hole[0] / 2 - 1.2 - 1.35, yb - 1 - sh[2] - 1.2, sw[1] + w / 2]) rotate([-90, 0, 0]) sw_keeper();
+}
+// pushes onto the end of the switch's header sleeve and is glued there: the header can't be pushed
+// back when the switch goes in. Its slot passes the header's tails (and their wires).
+module sw_keeper() {
+  o = [sw_hole[0] + 2.4 + sh_stub, sw_hole[1] + 2.4];   // sleeve outside (x, z)
+  difference() {
+    cube([o[0] + 0.3 + 2.4, o[1] + 0.3 + 2.4, 1.2 + 3]);
+    translate([1.2, 1.2, 1.2]) cube([o[0] + 0.3, o[1] + 0.3, 3 + eps]);
+    translate([1.35 + sw_hole[0] / 2 + 1.2 - 3.6, (o[1] + 2.7) / 2 - 0.8, -eps]) cube([7.2, 1.6, 2]);   // centred on the pins
   }
 }
 module btn_backer() {   // pushes into the bore behind the switch; its 4 legs pass through the holes
@@ -492,10 +513,10 @@ module wires() {
   wire([[btn[0] + 2, -p_out + pt + 8, btn[1] - 2], [btn[0] + 5, -43, 28], [lane + 2.5, -42, 24], [lane + 2.5, 19, 18], [-56.6, 33, 16]], "#222", 1.1);
   wire([[btn[0], -p_out + pt + 8, btn[1]], [btn[0] + 4, -42, 30], [lane + 4, -41, 25], [lane + 4, 21, 21], [-56.6, 38, 18]], "Lime", 1.1);
   // USB-C (back) -> switch -> perfboard 5 V bus
-  wire([[usb[0] + 6.35, p_out - pt - ub[1] + 1.3, ub_z + ub[2] + 0.5], [usb[0] + 6.35, 47, 22], [16.54, 47, 22], [16.54, p_out - sw_rec - swb[2] - 1 - sh[2] - 2.5, sw[1]]], "Red", 1.4);   // VBUS -> switch
+  wire([[usb[0] + 6.35, p_out - pt - ub[1] + 2.7, ub_z + ub[2] + 0.5], [usb[0] + 6.35, 47, 22], [16.54, 47, 22], [16.54, p_out - sw_rec - swb[2] - 1 - sh[2] - 2.5, sw[1]]], "Red", 1.4);   // VBUS -> switch
   // the back panel lifts 57 mm to come out: these leads get a ~90 mm slack loop
   wire([[14, p_out - sw_rec - swb[2] - 1 - sh[2] - 2.5, sw[1]], [14, 47, 15], [20, 53, 30], [5, 54, 44], [-20, 53, 30], [lane, 42, 13], [-56.6, 40, 12]], "Red", 1.4);         // switch -> bus
-  wire([[usb[0] + 8.89, p_out - pt - ub[1] + 1.3, ub_z + ub[2] + 0.5], [usb[0] + 8.89, 46, 24], [18, 51.5, 28], [3, 52.5, 42], [-22, 51.5, 28], [lane + 1, 41, 11], [-56.6, 39, 10]], "#222", 1.4);
+  wire([[usb[0] + 8.89, p_out - pt - ub[1] + 2.7, ub_z + ub[2] + 0.5], [usb[0] + 8.89, 46, 24], [18, 51.5, 28], [3, 52.5, 42], [-22, 51.5, 28], [lane + 1, 41, 11], [-56.6, 39, 10]], "#222", 1.4);
   // harness, board side: perfboard -> back-left corner -> baffle pass (sealed) -> dock male's tails
   for (i = [0 : hdr_n - 1]) let(kp = i < 3 ? i : i + 1, tx = dock_x0 + 1.27 + kp * 2.54)
     wire([[-56.6, card_y - 12 + i * 1.6, card_h + floor_t], [-50 + (i % 3) * 1.0, card_y - 12 + i * 1.6, 32.5], [-54.5 + (i % 3) * 1.0, 43 + i * 0.8, 33], [-54.5 + (i % 3) * 1.0, 45 + i * 0.7, 54], [-44 + i * 0.7, 55.5, 60],
@@ -512,7 +533,7 @@ module assembly(ex = 0) {
   plate_standin(); speaker_standin(); card_standin();
   color("#3a3a3a") { mirror_x() plate_clip(); }
   translate([0, -ex, 0]) { color("#303030") front_panel(); amp_standin(); button_standin(); led_standin(); color("#3a3a3a") { shelf_in_place(); backer_in_place(); } color("#444") translate([btn[0], -p_out + pt + 1.0, btn[1]]) rotate([90, 0, 0]) cap(); }
-  translate([0, ex, 0]) { color("#303030") back_panel(); usb_standin(); switch_standin(); }
+  translate([0, ex, 0]) { color("#303030") back_panel(); usb_standin(); switch_standin(); color("#3a3a3a") sw_keeper_in_place(); }
   translate([0, 0, ex]) { color("#1c1c1c", 0.9) baffle(); color("#3a3a3a") plug_dock(); dock_male(); dock_female(); }
   translate([0, 0, 2 * ex]) { color("#262626") crown(); header_standin(); color("#3a3a3a") hdr_cap(); }
   color("#3a3a3a") mirror_x() for (y = cc_y) crown_clip(y);
@@ -542,6 +563,7 @@ else if (part == "btn_backer") btn_backer();
 else if (part == "plug_dock") plug_dock();
 else if (part == "plug_dock_print") translate([0, 0, -crown_z]) plug_dock();
 else if (part == "hdr_cap") hdr_cap();
+else if (part == "sw_keeper_print") sw_keeper();
 else if (part == "hdr_cap_print") translate([0, -hdr_y, -deck_top]) hdr_cap();
 else if (part == "knob_print") knob_part();
 else if (part == "dockm") dock_male();
