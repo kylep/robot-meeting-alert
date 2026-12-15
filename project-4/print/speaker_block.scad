@@ -340,7 +340,8 @@ swb = [8.65, 4, 4]; sw = [14, 18];
 // in a sleeve behind it, and goes in from OUTSIDE, so a worn switch is swapped without opening the base.
 sw_rec = 0.5;                      // body face 0.5 under the panel's outer face; slider pokes ~2.5 out
 sh = [3 * 2.54, 2.54, 8.5];        // the 1x3 female header body (x, z, length along y)
-sw_hole = [swb[0] + 0.45, swb[1] + 0.45];
+sw_hole = [swb[0] + 0.7, swb[1] + 0.7];   // starts on the bed layer (elephant foot): 0.7 + a 0.4 chamfer (fable)
+sw_st = 0.6;                       // header stops: 0.6 thick, so the pins go ~4 mm into the header
 sh_stub = 1.6;                     // extra sleeve length for the stub left by cutting through a 4th position
 module back_panel() {   // board drops into a pocket from above, socket at the window, hot-glued;
                         // switch plugs in from outside into a 1x3 female header in a sleeve behind it.
@@ -349,7 +350,7 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
   // socket clear of the panel, then slides forward 0.5 (socket into the window) and is glued there.
   // The far bar prints as a bridge; the spare 0.5 also covers its sag (astra round 2). Fill the
   // ~0.75 gap behind the glued board with hot glue so the bar takes the plug's push (round 3).
-  pk = [ub[0] + 0.5, ub[1] + 0.25 + 0.5];
+  pk = [ub[0] + 0.5, ub[1] + 0.25 + 0.8];
   difference() {
     union() {
       panel_blank(1);
@@ -360,8 +361,8 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
       // back stop: a full-width bar behind the board (its rear corners are rounded), board height only
       translate([usb[0] - pk[0] / 2 - eps, y1 - pk[1] - 1.5, ub_z]) cube([pk[0] + 2 * eps, 1.5, ub[2] + 1]);
       // switch pocket + header sleeve behind the panel, 1.2 walls; the sleeve ends at the header's back
-      translate([sw[0] - sw_hole[0] / 2 - 1.2, yb - 1 - sh[2], sw[1] - sw_hole[1] / 2 - 1.2])
-        cube([sw_hole[0] + 2.4 + sh_stub, y1 - (yb - 1 - sh[2]) + eps, sw_hole[1] + 2.4]);
+      translate([sw[0] - sw_hole[0] / 2 - 1.2, yb - sw_st - sh[2], sw[1] - sw_hole[1] / 2 - 1.2])
+        cube([sw_hole[0] + 2.4 + sh_stub, y1 - (yb - sw_st - sh[2]) + eps, sw_hole[1] + 2.4]);
     }
     // the floor rails stop 5.5 mm short of the far edge: the pads sit ~2.7 from it (astra, photo scale)
     // (the cut includes the rail under the bar, so nothing hangs off the side walls there)
@@ -371,21 +372,31 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
     // switch: a body-sized hole from outside. (A switch whose slider snaps off needs the base opened:
     // pry notches can't reach behind the body past the header stops - astra round 3.)
     translate([sw[0] - sw_hole[0] / 2, yb, sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], swb[2] + sw_rec + 1, sw_hole[1]]);
+    hull() {   // 0.4 chamfer at the outer face (the bed layer)
+      translate([sw[0] - sw_hole[0] / 2 - 0.4, p_out - eps, sw[1] - sw_hole[1] / 2 - 0.4]) cube([sw_hole[0] + 0.8, 1, sw_hole[1] + 0.8]);
+      translate([sw[0] - sw_hole[0] / 2, p_out - 0.4, sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], eps, sw_hole[1]]);
+    }
+    // 45 deg steps from the switch seat down to the sleeve between the stops, so only the two short
+    // stops print as bridges over the hole (fable: a flat ledge there sags onto the switch's seat)
+    hull() {
+      translate([sw[0] - 3.25, yb - eps, sw[1] - sw_hole[1] / 2]) cube([6.5, eps, sw_hole[1]]);
+      translate([sw[0] - 3.25, yb - sw_st - 0.6, sw[1] - sh[1] / 2 - 0.25]) cube([6.5, eps, sh[1] + 0.5]);
+    }
     // header sleeve: the header goes in from BEHIND (cut through the 4th position: room for the stub on
     // +x, factory end against the -x wall). 1 mm stops at its front ends keep it from following the
     // switch out; the printed sw_keeper, glued over the sleeve's end, takes the switch's push.
     difference() {
-      translate([sw[0] - sh[0] / 2 - 0.25, yb - 1 - sh[2] - 1, sw[1] - sh[1] / 2 - 0.25]) cube([sh[0] + 0.5 + sh_stub, sh[2] + 2 + eps, sh[1] + 0.5]);
+      translate([sw[0] - sh[0] / 2 - 0.25, yb - sw_st - sh[2] - 1, sw[1] - sh[1] / 2 - 0.25]) cube([sh[0] + 0.5 + sh_stub, sh[2] + 1 + sw_st + eps, sh[1] + 0.5]);
       // stops start 3.25 out from the centre: clear of the pins even with the header hard left
-      translate([sw[0] - sh[0] / 2 - 0.5, yb - 1, sw[1] - 3]) cube([sh[0] / 2 - 3.25 + 0.5, 1 + eps, 6]);
-      translate([sw[0] + 3.25, yb - 1, sw[1] - 3]) cube([sh[0] / 2 + sh_stub, 1 + eps, 6]);
+      translate([sw[0] - sh[0] / 2 - 0.5, yb - sw_st, sw[1] - 3]) cube([sh[0] / 2 - 3.25 + 0.5, sw_st + eps, 6]);
+      translate([sw[0] + 3.25, yb - sw_st, sw[1] - 3]) cube([sh[0] / 2 + sh_stub, sw_st + eps, 6]);
     }
   }
 }
 module sw_keeper_in_place() {
   yb = p_out - sw_rec - swb[2];
   w = sw_hole[1] + 2.4 + 3.0;   // keeper height (z)
-  translate([sw[0] - sw_hole[0] / 2 - 1.2 - 1.5, yb - 1 - sh[2] - 1.2, sw[1] + w / 2]) rotate([-90, 0, 0]) sw_keeper();
+  translate([sw[0] - sw_hole[0] / 2 - 1.2 - 1.5, yb - sw_st - sh[2] - 1.2, sw[1] + w / 2]) rotate([-90, 0, 0]) sw_keeper();
 }
 // pushes onto the end of the switch's header sleeve and is glued there: the header can't be pushed
 // back when the switch goes in. Its slot passes the header's tails (and their wires).
@@ -394,7 +405,8 @@ module sw_keeper() {
   difference() {
     cube([o[0] + 0.6 + 2.4, o[1] + 0.6 + 2.4, 1.2 + 3]);
     translate([1.2, 1.2, 1.2]) cube([o[0] + 0.6, o[1] + 0.6, 3 + eps]);
-    translate([1.5 + sw_hole[0] / 2 + 1.2 - 3.6, (o[1] + 3.0) / 2 - 0.8, -eps]) cube([7.2, 1.6, 2]);   // centred on the pins
+    // U slot, 3.5 tall, open to one edge: slides on sideways over soldered tails (fable)
+    translate([1.5 + sw_hole[0] / 2 + 1.2 - 3.6, -eps, -eps]) cube([7.2, (o[1] + 3.0) / 2 + 1.75, 1.2 + 2 * eps]);
   }
 }
 module btn_backer() {   // pushes into the bore behind the switch; its 4 legs pass through the holes
@@ -491,9 +503,9 @@ module switch_standin() {
   color("Silver") translate([sw[0] - swb[0] / 2, yf - swb[2], sw[1] - swb[1] / 2]) cube(swb);
   color("#222") translate([sw[0] - 0.725 - 0.9, yf - eps, sw[1] - 0.75]) cube([1.45, 3, 1.5]);   // slider (on position)
   color("Gold") for (dx = [-2.54, 0, 2.54]) translate([sw[0] + dx - 0.25, yf - swb[2] - 4.8, sw[1] - 0.25]) cube([0.5, 4.8, 0.5]);
-  // 1x3 female header behind it (front 1 mm behind the switch body: the stops), tails out the back
-  color("#111") translate([sw[0] - sh[0] / 2, yf - swb[2] - 1 - sh[2], sw[1] - sh[1] / 2]) cube([sh[0], sh[2], sh[1]]);
-  color("Gold") for (dx = [-2.54, 0, 2.54]) translate([sw[0] + dx - 0.32, yf - swb[2] - 1 - sh[2] - 3, sw[1] - 0.32]) cube([0.64, 3, 0.64]);
+  // 1x3 female header behind it (front sw_st behind the switch body: the stops), tails out the back
+  color("#111") translate([sw[0] - sh[0] / 2, yf - swb[2] - sw_st - sh[2], sw[1] - sh[1] / 2]) cube([sh[0], sh[2], sh[1]]);
+  color("Gold") for (dx = [-2.54, 0, 2.54]) translate([sw[0] + dx - 0.32, yf - swb[2] - sw_st - sh[2] - 3, sw[1] - 0.32]) cube([0.64, 3, 0.64]);
 }
 wire_only = "";   // set to a colour to export just those wires (for the 3D viewer)
 module wire(pts, c, d = 1.6) { if (wire_only == "" || wire_only == c) color(c) for (i = [0 : len(pts) - 2]) hull() { translate(pts[i]) sphere(d = d, $fn = 8); translate(pts[i + 1]) sphere(d = d, $fn = 8); } }
@@ -519,9 +531,9 @@ module wires() {
   wire([[btn[0] + 2, -p_out + pt + 8, btn[1] - 2], [btn[0] + 5, -43, 28], [lane + 2.5, -42, 24], [lane + 2.5, 19, 18], [-56.6, 33, 16]], "#222", 1.1);
   wire([[btn[0], -p_out + pt + 8, btn[1]], [btn[0] + 4, -42, 30], [lane + 4, -41, 25], [lane + 4, 21, 21], [-56.6, 38, 18]], "Lime", 1.1);
   // USB-C (back) -> switch -> perfboard 5 V bus
-  wire([[usb[0] + 6.35, p_out - pt - ub[1] + 2.7, ub_z + ub[2] + 0.5], [usb[0] + 6.35, 47, 22], [16.54, 47, 22], [16.54, p_out - sw_rec - swb[2] - 1 - sh[2] - 2.5, sw[1]]], "Red", 1.4);   // VBUS -> switch
+  wire([[usb[0] + 6.35, p_out - pt - ub[1] + 2.7, ub_z + ub[2] + 0.5], [usb[0] + 6.35, 47, 22], [16.54, 47, 22], [16.54, p_out - sw_rec - swb[2] - sw_st - sh[2] - 2.5, sw[1]]], "Red", 1.4);   // VBUS -> switch
   // the back panel lifts 57 mm to come out: these leads get a ~90 mm slack loop
-  wire([[14, p_out - sw_rec - swb[2] - 1 - sh[2] - 2.5, sw[1]], [14, 47, 15], [20, 53, 30], [5, 54, 44], [-20, 53, 30], [lane, 42, 13], [-56.6, 40, 12]], "Red", 1.4);         // switch -> bus
+  wire([[14, p_out - sw_rec - swb[2] - sw_st - sh[2] - 2.5, sw[1]], [14, 47, 15], [20, 53, 30], [5, 54, 44], [-20, 53, 30], [lane, 42, 13], [-56.6, 40, 12]], "Red", 1.4);         // switch -> bus
   wire([[usb[0] + 8.89, p_out - pt - ub[1] + 2.7, ub_z + ub[2] + 0.5], [usb[0] + 8.89, 46, 24], [18, 51.5, 28], [3, 52.5, 42], [-22, 51.5, 28], [lane + 1, 41, 11], [-56.6, 39, 10]], "#222", 1.4);
   // harness, board side: perfboard -> back-left corner -> baffle pass (sealed) -> dock male's tails
   for (i = [0 : hdr_n - 1]) let(kp = i < 3 ? i : i + 1, tx = dock_x0 + 1.27 + kp * 2.54)
