@@ -345,7 +345,10 @@ sh_stub = 1.6;                     // extra sleeve length for the stub left by c
 module back_panel() {   // board drops into a pocket from above, socket at the window, hot-glued;
                         // switch plugs in from outside into a 1x3 female header in a sleeve behind it.
   y1 = p_out - pt; yb = p_out - sw_rec - swb[2];   // inner face; switch body's back face
-  pk = [ub[0] + 0.5, ub[1] + 0.2];  // board pocket (x, y)
+  // pocket (x, y): 15.0 deep for a board 14.5 from socket front to far edge, so it drops in with the
+  // socket clear of the panel, then slides forward 0.5 (socket into the window) and is glued there.
+  // The far bar prints as a bridge; the spare 0.5 also covers its sag (astra round 2).
+  pk = [ub[0] + 0.5, ub[1] + 0.25 + 0.5];
   difference() {
     union() {
       panel_blank(1);
@@ -360,19 +363,22 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
         cube([sw_hole[0] + 2.4 + sh_stub, y1 - (yb - 1 - sh[2]) + eps, sw_hole[1] + 2.4]);
     }
     // the floor rails stop 5.5 mm short of the far edge: the pads sit ~2.7 from it (astra, photo scale)
-    for (s = [-1, 1]) translate([usb[0] + (s > 0 ? pk[0] / 2 - 2.4 : -pk[0] / 2), y1 - pk[1] - eps, ub_z - 2.1]) cube([2.4, 5.5, 2.1 + eps]);
-    translate([usb[0] - 6.5, y1 - 1, usb[1] - 3.7]) cube([13, pt + 2, 7.4]);    // plug overmould window
+    // (the cut includes the rail under the bar, so nothing hangs off the side walls there)
+    for (s = [-1, 1]) translate([usb[0] + (s > 0 ? pk[0] / 2 - 2.4 : -pk[0] / 2), y1 - pk[1] - 1.5 - eps, ub_z - 2.1]) cube([2.4, 5.5 + 1.5, 2.1 + eps]);
+    // plug overmould window: USB-C spec overmoulds are <= 12.35 x 6.5; this prints ~13.1 x 7.5
+    translate([usb[0] - 6.7, y1 - 1, usb[1] - 3.9]) cube([13.4, pt + 2, 7.8]);
     // switch: a body-sized hole from outside, with a pry notch at each end (a switch whose slider
     // snapped can be levered out with a small screwdriver)
     translate([sw[0] - sw_hole[0] / 2, yb, sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], swb[2] + sw_rec + 1, sw_hole[1]]);
-    for (s = [-1, 1]) translate([sw[0] + s * (sw_hole[0] / 2 + 0.4) - 0.6, yb + swb[2] - 2.5, sw[1] - 1]) cube([1.2, 2.5 + sw_rec + 1, 2]);
+    for (s = [-1, 1]) translate([sw[0] + (s > 0 ? sw_hole[0] / 2 - eps : -sw_hole[0] / 2 - 1.2 - eps), yb - 0.6, sw[1] - 1]) cube([1.2 + 2 * eps, swb[2] + sw_rec + 1.6, 2]);   // to behind the body
     // header sleeve: the header goes in from BEHIND (cut through the 4th position: room for the stub on
     // +x, factory end against the -x wall). 1 mm stops at its front ends keep it from following the
     // switch out; the printed sw_keeper, glued over the sleeve's end, takes the switch's push.
     difference() {
       translate([sw[0] - sh[0] / 2 - 0.25, yb - 1 - sh[2] - 1, sw[1] - sh[1] / 2 - 0.25]) cube([sh[0] + 0.5 + sh_stub, sh[2] + 2 + eps, sh[1] + 0.5]);
-      translate([sw[0] - sh[0] / 2 - 0.5, yb - 1, sw[1] - 3]) cube([sh[0] / 2 - 2.54 - 0.32 - 0.2 + 0.5, 1 + eps, 6]);
-      translate([sw[0] + 2.54 + 0.32 + 0.2, yb - 1, sw[1] - 3]) cube([sh[0] / 2 + sh_stub, 1 + eps, 6]);
+      // stops start 3.25 out from the centre: clear of the pins even with the header hard left
+      translate([sw[0] - sh[0] / 2 - 0.5, yb - 1, sw[1] - 3]) cube([sh[0] / 2 - 3.25 + 0.5, 1 + eps, 6]);
+      translate([sw[0] + 3.25, yb - 1, sw[1] - 3]) cube([sh[0] / 2 + sh_stub, 1 + eps, 6]);
     }
   }
 }
