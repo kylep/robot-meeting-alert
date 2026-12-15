@@ -1,7 +1,6 @@
 // The small speaker-block parts packed on one plate (generated; 6 mm gaps).
 M = "stl/speaker-block/";
 module p(n) { import(str(M, n, ".stl")); }
-translate([26.05, 61.50, -0.00]) p("front_print");
 translate([84.15, -5.00, -0.00]) p("back_print");
 translate([63.30, -3.60, -0.00]) p("plate_clip_print");
 translate([76.60, -3.60, -0.00]) p("plate_clip_print");

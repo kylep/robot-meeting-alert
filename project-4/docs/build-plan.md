@@ -258,3 +258,10 @@ Drafts live outside the repo until tidied; the full-robot 3D view is the viewer 
   tilt axis. **Do not print the head until Kyle has measured the radar, camera and mics.** Camera lens
   (M5Stack drawing, first-angle projection): d7, centred, 14 mm from the end OPPOSITE the USB-C port, so
   near the top when the camera stands on its USB-C plug.
+
+- Back panel (2026-12-15, from Kyle's calipers): the USB-C breakout (20.5 x 14.25) drops into a pocket
+  from above, socket against the panel behind a 13 x 7.4 plug window, hot-glued; floor rails stop 4 mm
+  short of the pad row. The slide switch plugs in from OUTSIDE into a 1x3 female header (cut from the
+  2.54 strip) glued in a sleeve behind it (Kyle's idea), so a worn switch swaps without opening the base.
+  Wire VBUS and the 5 V bus to the header's tails. The small switch is likely rated ~0.5 A: run
+  `make servotest-flash` once the servos are wired and check the drop across it (under ~0.05 V is fine).
