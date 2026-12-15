@@ -347,7 +347,8 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
   y1 = p_out - pt; yb = p_out - sw_rec - swb[2];   // inner face; switch body's back face
   // pocket (x, y): 15.0 deep for a board 14.5 from socket front to far edge, so it drops in with the
   // socket clear of the panel, then slides forward 0.5 (socket into the window) and is glued there.
-  // The far bar prints as a bridge; the spare 0.5 also covers its sag (astra round 2).
+  // The far bar prints as a bridge; the spare 0.5 also covers its sag (astra round 2). Fill the
+  // ~0.75 gap behind the glued board with hot glue so the bar takes the plug's push (round 3).
   pk = [ub[0] + 0.5, ub[1] + 0.25 + 0.5];
   difference() {
     union() {
@@ -367,10 +368,9 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
     for (s = [-1, 1]) translate([usb[0] + (s > 0 ? pk[0] / 2 - 2.4 : -pk[0] / 2), y1 - pk[1] - 1.5 - eps, ub_z - 2.1]) cube([2.4, 5.5 + 1.5, 2.1 + eps]);
     // plug overmould window: USB-C spec overmoulds are <= 12.35 x 6.5; this prints ~13.1 x 7.5
     translate([usb[0] - 6.7, y1 - 1, usb[1] - 3.9]) cube([13.4, pt + 2, 7.8]);
-    // switch: a body-sized hole from outside, with a pry notch at each end (a switch whose slider
-    // snapped can be levered out with a small screwdriver)
+    // switch: a body-sized hole from outside. (A switch whose slider snaps off needs the base opened:
+    // pry notches can't reach behind the body past the header stops - astra round 3.)
     translate([sw[0] - sw_hole[0] / 2, yb, sw[1] - sw_hole[1] / 2]) cube([sw_hole[0], swb[2] + sw_rec + 1, sw_hole[1]]);
-    for (s = [-1, 1]) translate([sw[0] + (s > 0 ? sw_hole[0] / 2 - eps : -sw_hole[0] / 2 - 1.2 - eps), yb - 0.6, sw[1] - 1]) cube([1.2 + 2 * eps, swb[2] + sw_rec + 1.6, 2]);   // to behind the body
     // header sleeve: the header goes in from BEHIND (cut through the 4th position: room for the stub on
     // +x, factory end against the -x wall). 1 mm stops at its front ends keep it from following the
     // switch out; the printed sw_keeper, glued over the sleeve's end, takes the switch's push.
@@ -384,17 +384,17 @@ module back_panel() {   // board drops into a pocket from above, socket at the w
 }
 module sw_keeper_in_place() {
   yb = p_out - sw_rec - swb[2];
-  w = sw_hole[1] + 2.4 + 2.7;   // keeper height (z)
-  translate([sw[0] - sw_hole[0] / 2 - 1.2 - 1.35, yb - 1 - sh[2] - 1.2, sw[1] + w / 2]) rotate([-90, 0, 0]) sw_keeper();
+  w = sw_hole[1] + 2.4 + 3.0;   // keeper height (z)
+  translate([sw[0] - sw_hole[0] / 2 - 1.2 - 1.5, yb - 1 - sh[2] - 1.2, sw[1] + w / 2]) rotate([-90, 0, 0]) sw_keeper();
 }
 // pushes onto the end of the switch's header sleeve and is glued there: the header can't be pushed
 // back when the switch goes in. Its slot passes the header's tails (and their wires).
 module sw_keeper() {
   o = [sw_hole[0] + 2.4 + sh_stub, sw_hole[1] + 2.4];   // sleeve outside (x, z)
   difference() {
-    cube([o[0] + 0.3 + 2.4, o[1] + 0.3 + 2.4, 1.2 + 3]);
-    translate([1.2, 1.2, 1.2]) cube([o[0] + 0.3, o[1] + 0.3, 3 + eps]);
-    translate([1.35 + sw_hole[0] / 2 + 1.2 - 3.6, (o[1] + 2.7) / 2 - 0.8, -eps]) cube([7.2, 1.6, 2]);   // centred on the pins
+    cube([o[0] + 0.6 + 2.4, o[1] + 0.6 + 2.4, 1.2 + 3]);
+    translate([1.2, 1.2, 1.2]) cube([o[0] + 0.6, o[1] + 0.6, 3 + eps]);
+    translate([1.5 + sw_hole[0] / 2 + 1.2 - 3.6, (o[1] + 3.0) / 2 - 0.8, -eps]) cube([7.2, 1.6, 2]);   // centred on the pins
   }
 }
 module btn_backer() {   // pushes into the bore behind the switch; its 4 legs pass through the holes

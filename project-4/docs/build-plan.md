@@ -261,9 +261,10 @@ Drafts live outside the repo until tidied; the full-robot 3D view is the viewer 
 
 - Back panel (2026-12-15, from Kyle's calipers): the USB-C breakout (20.5 x 14.25) drops into a pocket
   from above (socket end first clear of the panel), then slides forward 0.5 mm so the socket sits in the
-  plug window; push it forward and hot-glue it there. Floor rails stop 5.5 mm short of the pad row.
+  plug window; push it forward, hot-glue it there, and fill the ~0.75 mm gap behind it with glue so the
+  far bar takes the plug's push. Floor rails stop 5.5 mm short of the pad row.
   The switch's header goes in from behind (cut through the 4th position, factory end left), then glue the
-  printed sw_keeper over the sleeve's end; pry notches beside the switch for a snapped slider. The slide switch plugs in from OUTSIDE into a 1x3 female header (cut from the
+  printed sw_keeper over the sleeve's end. A switch whose slider snaps off needs the base opened. The slide switch plugs in from OUTSIDE into a 1x3 female header (cut from the
   2.54 strip) glued in a sleeve behind it (Kyle's idea), so a worn switch swaps without opening the base.
   Wire VBUS and the 5 V bus to the header's tails. The small switch is likely rated ~0.5 A: run
   `make servotest-flash` once the servos are wired and check the drop across it (under ~0.05 V is fine).
